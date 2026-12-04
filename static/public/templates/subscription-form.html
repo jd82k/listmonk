@@ -42,6 +42,7 @@
                         <script>
                             window.CAP_CUSTOM_WASM_URL = "{{ .Data.Captcha.CapWasm }}";
                             window.CAP_CUSTOM_HASHWX_URL = "{{ .Data.Captcha.CapHashwx }}";
+                            window.CAP_DISABLE_WIDGET_REF = true;
                         </script>
                         <script src="{{ .Data.Captcha.CapWidget }}" async></script>
                     {{ end }}
