@@ -412,6 +412,7 @@ function component(settings, userRoles, listRoles) {
         [form['bounce.sendgrid'], 'key', 'sendgrid'],
         [form['bounce.azure'], 'shared_secret', 'azure shared secret'],
         [form['security.captcha'].hcaptcha, 'secret', 'captcha'],
+        [form['security.captcha'].cap, 'secret', 'captcha'],
         [form['security.oidc'], 'client_secret', 'oidc'],
         [form['bounce.postmark'], 'password', 'postmark'],
         [form['bounce.forwardemail'], 'key', 'forwardemail'],
