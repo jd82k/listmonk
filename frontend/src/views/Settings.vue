@@ -190,6 +190,12 @@ export default Vue.extend({
         hasDummy = 'lettermint';
       }
 
+      if (this.isDummy(form['bounce.resend'].key)) {
+        form['bounce.resend'].key = '';
+      } else if (this.hasDummy(form['bounce.resend'].key)) {
+        hasDummy = 'resend';
+      }
+
       for (let i = 0; i < form.messengers.length; i += 1) {
         // If it's the dummy UI password placeholder, ignore it.
         if (this.isDummy(form.messengers[i].password)) {
