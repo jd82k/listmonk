@@ -93,7 +93,7 @@ function component(lists = []) {
             + `    <${'script'}>\n`
             + `      window.CAP_CUSTOM_WASM_URL = "${asset('cap_wasm_bg.wasm')}";\n`
             + `      window.CAP_CUSTOM_HASHWX_URL = "${asset('hashwx.wasm')}";\n`
-            + `      window.CAP_DISABLE_WIDGET_REF = true;\n`
+            + '      window.CAP_DISABLE_WIDGET_REF = true;\n'
             + `    </${'script'}>\n`
             + `    <${'script'} src="${asset('widget.js')}" async></${'script'}>\n`;
         }
