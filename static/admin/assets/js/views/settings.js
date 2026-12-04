@@ -207,19 +207,25 @@ function component(settings, userRoles, listRoles) {
     },
 
     get captchaEnabled() {
-      return this.form['security.captcha'].altcha.enabled || this.form['security.captcha'].hcaptcha.enabled;
+      const c = this.form['security.captcha'];
+      return c.altcha.enabled || c.hcaptcha.enabled || c.cap.enabled;
     },
     set captchaEnabled(v) {
       this.form['security.captcha'].altcha.enabled = !!v;
       this.form['security.captcha'].hcaptcha.enabled = false;
+      this.form['security.captcha'].cap.enabled = false;
     },
 
     get captchaProvider() {
-      return this.form['security.captcha'].hcaptcha.enabled ? 'hcaptcha' : 'altcha';
+      const c = this.form['security.captcha'];
+      if (c.hcaptcha.enabled) return 'hcaptcha';
+      if (c.cap.enabled) return 'cap';
+      return 'altcha';
     },
     set captchaProvider(v) {
       this.form['security.captcha'].hcaptcha.enabled = v === 'hcaptcha';
       this.form['security.captcha'].altcha.enabled = v === 'altcha';
+      this.form['security.captcha'].cap.enabled = v === 'cap';
     },
 
     get trustedURLs() {
