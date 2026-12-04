@@ -164,6 +164,22 @@
             </b-field>
           </div>
         </div>
+        <div class="columns">
+          <div class="column is-3">
+            <b-field>
+              <b-switch v-model="data['bounce.resend'].enabled" name="resend_enabled" :native-value="true"
+                data-cy="btn-enable-bounce-resend">
+                {{ $t('settings.bounces.enableResend') }}
+              </b-switch>
+            </b-field>
+          </div>
+          <div class="column">
+            <b-field :label="$t('settings.bounces.resendKey')" :message="$t('globals.messages.passwordChange')">
+              <b-input v-model="data['bounce.resend'].key" type="password"
+                :disabled="!data['bounce.resend'].enabled" name="resend_key" data-cy="bounce-resend-key" />
+            </b-field>
+          </div>
+        </div>
       </div>
     </div>
 

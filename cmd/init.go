@@ -155,6 +155,7 @@ type Config struct {
 	BouncePostmarkEnabled     bool
 	BounceForwardemailEnabled bool
 	BounceLettermintEnabled   bool
+	BounceResendEnabled       bool
 
 	PermissionsRaw json.RawMessage
 	Permissions    map[string]struct{}
@@ -522,6 +523,7 @@ func initConstConfig(ko *koanf.Koanf) *Config {
 	c.BouncePostmarkEnabled = ko.Bool("bounce.postmark.enabled")
 	c.BounceForwardemailEnabled = ko.Bool("bounce.forwardemail.enabled")
 	c.BounceLettermintEnabled = ko.Bool("bounce.lettermint.enabled")
+	c.BounceResendEnabled = ko.Bool("bounce.resend.enabled")
 	c.HasLegacyUser = ko.Exists("app.admin_username") || ko.Exists("app.admin_password")
 
 	b := md5.Sum([]byte(time.Now().String()))
@@ -855,6 +857,13 @@ func initBounceManager(cb func(models.Bounce) error, stmt *sqlx.Stmt, lo *log.Lo
 		}{
 			ko.Bool("bounce.lettermint.enabled"),
 			ko.String("bounce.lettermint.key"),
+		},
+		Resend: struct {
+			Enabled bool
+			Key     string
+		}{
+			ko.Bool("bounce.resend.enabled"),
+			ko.String("bounce.resend.key"),
 		},
 		RecordBounceCB: cb,
 	}
