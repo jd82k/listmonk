@@ -57,6 +57,7 @@ listmonk supports receiving bounce webhook events from the following SMTP provid
 | `https://listmonk.yoursite.com/webhooks/service/postmark`     | Postmark webhook                       | [More info](https://postmarkapp.com/developer/webhooks/webhooks-overview)                                             |
 | `https://listmonk.yoursite.com/webhooks/service/forwardemail` | Forward Email webhook                  | [More info](https://forwardemail.net/en/faq#do-you-support-bounce-webhooks)                                           |
 | `https://listmonk.yoursite.com/webhooks/service/lettermint`   | Lettermint webhook                     | [More info](https://lettermint.co/knowledge-base/guides/send-newsletter-with-listmonk)                                                |
+| `https://listmonk.yoursite.com/webhooks/service/resend`       | Resend webhook                         | [More info](#resend)                                                                                                                  |
 
 ## Amazon Simple Email Service (SES)
 
@@ -118,6 +119,20 @@ If you use Azure Communication Services Email, listmonk can receive delivery rep
 4. During subscription creation, Event Grid sends a subscription validation event. listmonk automatically returns `validationResponse` for this handshake.
 5. Subscribe to `Microsoft.Communication.EmailDeliveryReportReceived` events. listmonk maps relevant statuses to bounce records.
 6. Send test mail and verify bounces in listmonk.
+
+## Resend
+
+Resend keeps the Return-Path of the e-mails it sends, so bounces never reach a mailbox that listmonk could read. Instead, Resend reports them to a webhook.
+
+1. In Resend, go to "Webhooks", add an endpoint with the URL `https://listmonk.yoursite.com/webhooks/service/resend` and the events `email.bounced` and `email.complained`, and copy its signing secret (it starts with `whsec_`).
+2. In listmonk settings, go to "Bounces" and configure:
+    - Enable bounce processing: `Enabled`
+    - Enable bounce webhooks: `Enabled`
+    - Enable Resend: `Enabled`
+    - Resend Webhook Signing Secret: the secret from step 1.
+3. Send test mail to `bounced@resend.dev` and verify the bounce in listmonk.
+
+A `Permanent` bounce is recorded as hard, a `Transient` or `Undetermined` one as soft, and a spam complaint as a complaint.
 
 ## Exporting bounces
 
