@@ -178,7 +178,7 @@
 
 	<hr />
 
-	<fieldset class="card" data-keywords="captcha altcha hcaptcha spam bot protection public form verification">
+	<fieldset class="card" data-keywords="captcha altcha hcaptcha cap spam bot protection public form verification">
 		<legend>{{ .L.T "settings.security.enableCaptcha" }}</legend>
 		<label data-field>
 			<input type="checkbox" role="switch" x-model="captchaEnabled" />
@@ -191,6 +191,7 @@
 				<div data-field class="hstack">
 					<label><input type="radio" value="altcha" name="captcha_provider" x-model="captchaProvider" /> ALTCHA</label>
 					<label><input type="radio" value="hcaptcha" name="captcha_provider" x-model="captchaProvider" /> hCaptcha (deprecated)</label>
+					<label><input type="radio" value="cap" name="captcha_provider" x-model="captchaProvider" /> Cap</label>
 				</div>
 
 				<div x-show="captchaProvider === 'altcha'">
@@ -209,6 +210,17 @@
 					<label data-field>
 						{{ .L.T "settings.security.captchaSecret" }}
 						<input type="password" maxlength="200" x-model="form['security.captcha'].hcaptcha.secret" />
+					</label>
+				</div>
+				<div x-show="captchaProvider === 'cap'">
+					<label data-field>
+						{{ .L.T "settings.security.capEndpoint" }}
+						<input type="url" maxlength="300" placeholder="https://cap.example.com/0123456789/" x-model="form['security.captcha'].cap.endpoint" />
+						<small data-hint>{{ .L.T "settings.security.capEndpointHelp" }}</small>
+					</label>
+					<label data-field>
+						{{ .L.T "settings.security.capSecret" }}
+						<input type="password" maxlength="200" x-model="form['security.captcha'].cap.secret" />
 					</label>
 				</div>
 			</div>
