@@ -28,6 +28,7 @@ const (
 	ProviderNone     = ""
 	ProviderHCaptcha = "hcaptcha"
 	ProviderAltcha   = "altcha"
+	ProviderCap      = "cap"
 )
 
 // Captcha is a captcha client supporting multiple providers.
@@ -35,6 +36,7 @@ type Captcha struct {
 	provider string
 	hCaptcha hCaptchaOpt
 	altcha   altchaOpt
+	cap      capOpt
 	client   *http.Client
 }
 
@@ -48,10 +50,26 @@ type Opt struct {
 		Enabled    bool `json:"enabled"`
 		Complexity int  `json:"complexity"`
 	} `json:"altcha"`
+	Cap struct {
+		Enabled  bool   `json:"enabled"`
+		Endpoint string `json:"endpoint"`
+		Secret   string `json:"secret"`
+	} `json:"cap"`
 }
 
 type hCaptchaOpt struct {
 	Secret string
+}
+
+// capOpt is a self-hosted Cap server (https://capjs.js.org): the endpoint of one site key,
+// https://cap.example.com/<site key>/, and that key's secret.
+type capOpt struct {
+	Endpoint string
+	Secret   string
+}
+
+type capResp struct {
+	Success bool `json:"success"`
 }
 
 type altchaOpt struct {
@@ -96,6 +114,12 @@ func New(o Opt) *Captcha {
 		c.hCaptcha = hCaptchaOpt{
 			Secret: o.HCaptcha.Secret,
 		}
+	} else if o.Cap.Enabled {
+		c.provider = ProviderCap
+		c.cap = capOpt{
+			Endpoint: CapEndpoint(o.Cap.Endpoint),
+			Secret:   o.Cap.Secret,
+		}
 	}
 
 	return c
@@ -135,8 +159,8 @@ func (c *Captcha) GenerateChallenge() (string, error) {
 		}
 
 		return string(challengeJSON), nil
-	case ProviderHCaptcha:
-		// hCaptcha generates challenges client-side.
+	case ProviderHCaptcha, ProviderCap:
+		// hCaptcha and Cap generate challenges client-side.
 		return "", nil
 	default:
 		return "", fmt.Errorf("no captcha provider enabled")
@@ -150,6 +174,8 @@ func (c *Captcha) Verify(token string) (error, bool) {
 		return c.verifyAltcha(token)
 	case ProviderHCaptcha:
 		return c.verifyHCaptcha(token)
+	case ProviderCap:
+		return c.verifyCap(token)
 	default:
 		return fmt.Errorf("no captcha provider enabled"), false
 	}
@@ -178,6 +204,55 @@ func (c *Captcha) verifyHCaptcha(token string) (error, bool) {
 
 	if !r.Success {
 		return fmt.Errorf("hCaptcha failed: %s", strings.Join(r.ErrorCodes, ",")), false
+	}
+
+	return nil, true
+}
+
+// CapEndpoint returns a Cap site key's endpoint with the trailing slash the widget and siteverify
+// expect.
+func CapEndpoint(endpoint string) string {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" || strings.HasSuffix(endpoint, "/") {
+		return endpoint
+	}
+	return endpoint + "/"
+}
+
+// CapAsset returns the address of one of the widget's files, which the Cap server serves next to
+// its site keys (its "Widget files" setting): https://cap.example.com/<site key>/ gives
+// https://cap.example.com/assets/<file>.
+func CapAsset(endpoint, file string) string {
+	u, err := url.Parse(CapEndpoint(endpoint))
+	if err != nil {
+		return ""
+	}
+	return u.ResolveReference(&url.URL{Path: "../assets/" + file}).String()
+}
+
+// verifyCap verifies a Cap token with the Cap server. A token passes only once; anything but a
+// clear success fails.
+func (c *Captcha) verifyCap(token string) (error, bool) {
+	body, err := json.Marshal(map[string]string{
+		"secret":   c.cap.Secret,
+		"response": token,
+	})
+	if err != nil {
+		return err, false
+	}
+
+	resp, err := c.client.Post(c.cap.Endpoint+"siteverify", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return err, false
+	}
+	defer resp.Body.Close()
+
+	var r capResp
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&r); err != nil {
+		return fmt.Errorf("Cap answered %s: %w", resp.Status, err), false
+	}
+	if !r.Success {
+		return fmt.Errorf("Cap failed: %s", resp.Status), false
 	}
 
 	return nil, true
