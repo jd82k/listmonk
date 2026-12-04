@@ -503,6 +503,8 @@
     "settings.bounces.forwardemailKey": "Forward Email Key",
     "settings.bounces.invalidScanInterval": "Bounce scan interval should be minimum 1 minute.",
     "settings.bounces.lettermintKey": "Lettermint Webhook Secret",
+    "settings.bounces.enableResend": "Resend",
+    "settings.bounces.resendKey": "Resend Webhook Signing Secret",
     "settings.bounces.postmarkPassword": "Postmark Password",
     "settings.bounces.postmarkUsername": "Postmark Username",
     "settings.bounces.postmarkUsernameHelp": "Postmark allows you to enable basic authorization for webhooks. Make sure to enter the same credentials here and in your Postmark webhook settings.",
