@@ -61,6 +61,11 @@ type Settings struct {
 			Key     string `json:"key"`
 			Secret  string `json:"secret"`
 		} `json:"hcaptcha"`
+		Cap struct {
+			Enabled  bool   `json:"enabled"`
+			Endpoint string `json:"endpoint"`
+			Secret   string `json:"secret"`
+		} `json:"cap"`
 	} `json:"security.captcha"`
 
 	OIDC struct {

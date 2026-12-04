@@ -72,6 +72,11 @@ func (a *App) makeServerConfig() (serverConfig, error) {
 		out.PublicSubscription.CaptchaEnabled = true
 		out.PublicSubscription.CaptchaProvider = null.StringFrom(captcha.ProviderHCaptcha)
 		out.PublicSubscription.CaptchaKey = null.StringFrom(a.cfg.Security.Captcha.HCaptcha.Key)
+	} else if a.cfg.Security.Captcha.Cap.Enabled {
+		// For Cap the "key" is the site key's endpoint, which the widget is given.
+		out.PublicSubscription.CaptchaEnabled = true
+		out.PublicSubscription.CaptchaProvider = null.StringFrom(captcha.ProviderCap)
+		out.PublicSubscription.CaptchaKey = null.StringFrom(captcha.CapEndpoint(a.cfg.Security.Captcha.Cap.Endpoint))
 	}
 
 	out.MediaProvider = a.cfg.MediaUpload.Provider

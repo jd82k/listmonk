@@ -42,6 +42,13 @@
                     {{ else if eq .Data.Captcha.Provider "altcha" }}
                         <altcha-widget challenge="{{ .RootURL }}/api/public/captcha/altcha"></altcha-widget>
                         <script type="module" src="{{ .RootURL }}/public/static/altcha.umd.js" async defer></script>
+                    {{ else if eq .Data.Captcha.Provider "cap" }}
+                        <cap-widget data-cap-api-endpoint="{{ .Data.Captcha.Key }}" required></cap-widget>
+                        <script>
+                            window.CAP_CUSTOM_WASM_URL = "{{ .Data.Captcha.CapWasm }}";
+                            window.CAP_CUSTOM_HASHWX_URL = "{{ .Data.Captcha.CapHashwx }}";
+                        </script>
+                        <script src="{{ .Data.Captcha.CapWidget }}" async></script>
                     {{ end }}
                 </div>
             {{ end }}

@@ -138,6 +138,11 @@ type Config struct {
 				Key     string `koanf:"key"`
 				Secret  string `koanf:"secret"`
 			} `koanf:"hcaptcha"`
+			Cap struct {
+				Enabled  bool   `koanf:"enabled"`
+				Endpoint string `koanf:"endpoint"`
+				Secret   string `koanf:"secret"`
+			} `koanf:"cap"`
 		} `koanf:"captcha"`
 
 		TrustedURLs []string `koanf:"trusted_urls"`

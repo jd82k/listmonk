@@ -87,6 +87,7 @@ func maskSettings(s *models.Settings) {
 	s.BounceForwardEmail.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceForwardEmail.Key))
 	s.BounceLettermint.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceLettermint.Key))
 	s.SecurityCaptcha.HCaptcha.Secret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.SecurityCaptcha.HCaptcha.Secret))
+	s.SecurityCaptcha.Cap.Secret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.SecurityCaptcha.Cap.Secret))
 	s.OIDC.ClientSecret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.OIDC.ClientSecret))
 }
 
@@ -338,6 +339,9 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 	}
 	if set.SecurityCaptcha.HCaptcha.Secret == "" {
 		set.SecurityCaptcha.HCaptcha.Secret = cur.SecurityCaptcha.HCaptcha.Secret
+	}
+	if set.SecurityCaptcha.Cap.Secret == "" {
+		set.SecurityCaptcha.Cap.Secret = cur.SecurityCaptcha.Cap.Secret
 	}
 	if set.OIDC.ClientSecret == "" {
 		set.OIDC.ClientSecret = cur.OIDC.ClientSecret
