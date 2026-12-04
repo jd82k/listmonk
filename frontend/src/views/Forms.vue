@@ -133,6 +133,17 @@ export default Vue.extend({
           h += '\n'
             + `    <div class="h-captcha" data-sitekey="${this.serverConfig.public_subscription.captcha_key}"></div>\n`
             + `    <${'script'} src="https://js.hcaptcha.com/1/api.js" async defer></${'script'}>\n`;
+        } else if (this.serverConfig.public_subscription.captcha_provider === 'cap') {
+          // The widget's files come from the Cap server, next to the site key's endpoint
+          const endpoint = this.serverConfig.public_subscription.captcha_key;
+          const asset = (file) => new URL(`../assets/${file}`, endpoint).href;
+          h += '\n'
+            + `    <cap-widget data-cap-api-endpoint="${endpoint}" required></cap-widget>\n`
+            + `    <${'script'}>\n`
+            + `      window.CAP_CUSTOM_WASM_URL = "${asset('cap_wasm_bg.wasm')}";\n`
+            + `      window.CAP_CUSTOM_HASHWX_URL = "${asset('hashwx.wasm')}";\n`
+            + `    </${'script'}>\n`
+            + `    <${'script'} src="${asset('widget.js')}" async></${'script'}>\n`;
         }
       }
 

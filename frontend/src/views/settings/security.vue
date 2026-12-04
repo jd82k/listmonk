@@ -99,6 +99,9 @@
           <b-radio v-model="selectedProvider" native-value="hcaptcha" name="captcha_provider">
             hCaptcha (deprecated)
           </b-radio>
+          <b-radio v-model="selectedProvider" native-value="cap" name="captcha_provider">
+            Cap
+          </b-radio>
         </b-field>
 
         <!-- captcha settings -->
@@ -117,6 +120,17 @@
           </b-field>
           <b-field :label="$t('settings.security.captchaSecret')" label-position="on-border">
             <b-input v-model="data['security.captcha']['hcaptcha']['secret']" name="hcaptcha_secret" type="password"
+              :maxlength="200" required />
+          </b-field>
+        </div>
+        <div v-if="selectedProvider === 'cap'">
+          <b-field :label="$t('settings.security.capEndpoint')" label-position="on-border"
+            :message="$t('settings.security.capEndpointHelp')">
+            <b-input v-model="data['security.captcha']['cap']['endpoint']" name="cap_endpoint" type="url"
+              :maxlength="300" placeholder="https://cap.example.com/0123456789/" required />
+          </b-field>
+          <b-field :label="$t('settings.security.capSecret')" label-position="on-border">
+            <b-input v-model="data['security.captcha']['cap']['secret']" name="cap_secret" type="password"
               :maxlength="200" required />
           </b-field>
         </div>
@@ -177,11 +191,13 @@ export default Vue.extend({
 
     captchaEnabled: {
       get() {
-        return this.data['security.captcha'].altcha.enabled || this.data['security.captcha'].hcaptcha.enabled;
+        const c = this.data['security.captcha'];
+        return c.altcha.enabled || c.hcaptcha.enabled || c.cap.enabled;
       },
       set(value) {
         this.data['security.captcha'].altcha.enabled = !!value;
         this.data['security.captcha'].hcaptcha.enabled = false;
+        this.data['security.captcha'].cap.enabled = false;
       },
     },
 
@@ -190,12 +206,16 @@ export default Vue.extend({
         if (this.data['security.captcha'].hcaptcha.enabled) {
           return 'hcaptcha';
         }
+        if (this.data['security.captcha'].cap.enabled) {
+          return 'cap';
+        }
 
         return 'altcha';
       },
       set(value) {
         this.data['security.captcha'].hcaptcha.enabled = value === 'hcaptcha';
         this.data['security.captcha'].altcha.enabled = value === 'altcha';
+        this.data['security.captcha'].cap.enabled = value === 'cap';
       },
     },
 
