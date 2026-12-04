@@ -144,6 +144,10 @@ type subFormTpl struct {
 		Provider   string
 		Key        string
 		Complexity int
+		// Cap: where the widget gets its script and WebAssembly
+		CapWidget string
+		CapWasm   string
+		CapHashwx string
 	}
 }
 
@@ -598,6 +602,14 @@ func (a *App) SubscriptionFormPage(c *echo.Context) error {
 		out.Captcha.Enabled = true
 		out.Captcha.Provider = "hcaptcha"
 		out.Captcha.Key = a.cfg.Security.Captcha.HCaptcha.Key
+	} else if a.cfg.Security.Captcha.Cap.Enabled {
+		endpoint := a.cfg.Security.Captcha.Cap.Endpoint
+		out.Captcha.Enabled = true
+		out.Captcha.Provider = captcha.ProviderCap
+		out.Captcha.Key = captcha.CapEndpoint(endpoint)
+		out.Captcha.CapWidget = captcha.CapAsset(endpoint, "widget.js")
+		out.Captcha.CapWasm = captcha.CapAsset(endpoint, "cap_wasm_bg.wasm")
+		out.Captcha.CapHashwx = captcha.CapAsset(endpoint, "hashwx.wasm")
 	}
 
 	return c.Render(http.StatusOK, "subscription-form", out)
@@ -626,6 +638,8 @@ func (a *App) SubscriptionForm(c *echo.Context) error {
 			val = c.FormValue("h-captcha-response")
 		case captcha.ProviderAltcha:
 			val = c.FormValue("altcha")
+		case captcha.ProviderCap:
+			val = c.FormValue("cap-token")
 		default:
 			return c.Render(http.StatusBadRequest, tplMessage,
 				makeMsgTpl(a.i18n.T("globals.terms.error"), "", a.i18n.T("public.invalidCaptcha")))
