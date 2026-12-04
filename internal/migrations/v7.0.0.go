@@ -121,6 +121,10 @@ func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger
         -- Enable the public subscription API.
         INSERT INTO settings (key, value) VALUES ('app.enable_public_subscription_api', 'false')
         ON CONFLICT (key) DO NOTHING;
+
+        -- Resend bounce webhook.
+        INSERT INTO settings (key, value) VALUES ('bounce.resend', '{"enabled": false, "key": ""}')
+        ON CONFLICT (key) DO NOTHING;
 	`); err != nil {
 		return err
 	}

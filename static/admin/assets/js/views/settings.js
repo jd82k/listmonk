@@ -449,6 +449,7 @@ function component(settings, userRoles, listRoles) {
         [form['bounce.postmark'], 'password', 'postmark'],
         [form['bounce.forwardemail'], 'key', 'forwardemail'],
         [form['bounce.lettermint'], 'key', 'lettermint'],
+        [form['bounce.resend'], 'key', 'resend'],
       ];
       nested.forEach(([obj, key, name]) => {
         if (isDummy(obj[key])) {
