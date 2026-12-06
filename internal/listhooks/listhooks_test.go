@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// Where the test server's redirects point, if anywhere.
+var redirectTo string
+
 type received struct {
 	body      []byte
 	signature string
@@ -25,6 +28,9 @@ func server(t *testing.T, statuses ...int) (*httptest.Server, chan received) {
 		ch <- received{body: b, signature: r.Header.Get("X-Listmonk-Signature")}
 		i := int(atomic.AddInt32(&n, 1)) - 1
 		if i < len(statuses) {
+			if statuses[i] == http.StatusFound && redirectTo != "" {
+				w.Header().Set("Location", redirectTo)
+			}
 			w.WriteHeader(statuses[i])
 		}
 	}))
@@ -67,7 +73,14 @@ func TestNotifySignsTheEvent(t *testing.T) {
 }
 
 func TestNotifyRetriesTheSameEvent(t *testing.T) {
+	var followed int32
 	srv, ch := server(t, http.StatusInternalServerError, http.StatusFound)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&followed, 1)
+	}))
+	t.Cleanup(other.Close)
+	redirectTo = other.URL
+	t.Cleanup(func() { redirectTo = "" })
 	notifier(srv.URL, "").Notify(EventCreated, []int{1})
 
 	first, second, third := next(t, ch), next(t, ch), next(t, ch)
@@ -81,6 +94,9 @@ func TestNotifyRetriesTheSameEvent(t *testing.T) {
 	case <-ch:
 		t.Fatal("sent again after a success")
 	case <-time.After(50 * time.Millisecond):
+	}
+	if atomic.LoadInt32(&followed) != 0 {
+		t.Fatal("followed a redirect")
 	}
 }
 

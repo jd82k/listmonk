@@ -9,10 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/gofrs/uuid/v5"
@@ -55,6 +57,9 @@ func New(o Opt, lo *log.Logger) *Notifier {
 	if o.URL == "" {
 		return nil
 	}
+	if lo == nil {
+		lo = log.Default()
+	}
 
 	return &Notifier{
 		url:    o.URL,
@@ -96,10 +101,10 @@ func (n *Notifier) Notify(event string, listIDs []int) {
 		return
 	}
 
-	go n.deliver(event, body)
+	go n.deliver(event, id.String(), body)
 }
 
-func (n *Notifier) deliver(event string, body []byte) {
+func (n *Notifier) deliver(event, id string, body []byte) {
 	for attempt := 0; ; attempt++ {
 		err := n.post(body)
 		if err == nil {
@@ -107,7 +112,7 @@ func (n *Notifier) deliver(event string, body []byte) {
 		}
 
 		if attempt >= len(n.retries) {
-			n.log.Printf("error sending list webhook %s after %d attempts: %v", event, attempt+1, err)
+			n.log.Printf("error sending list webhook %s (%s) after %d attempts: %v", event, id, attempt+1, err)
 			return
 		}
 		time.Sleep(n.retries[attempt])
@@ -127,6 +132,11 @@ func (n *Notifier) post(body []byte) error {
 
 	resp, err := n.client.Do(req)
 	if err != nil {
+		// Without the URL, which may carry a token in its query
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			return uerr.Err
+		}
 		return err
 	}
 	defer resp.Body.Close()
