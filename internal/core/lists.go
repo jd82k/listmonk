@@ -191,9 +191,14 @@ func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
 		return models.List{}, echo.NewHTTPError(http.StatusBadRequest,
 			c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.list}"))
 	}
+	// Read first: the query's row count does not tell a list that does not exist.
+	out, err := c.GetList(id, "")
+	if err != nil {
+		return out, err
+	}
 	c.notifyLists(listhooks.EventUpdated, []int{id})
 
-	return c.GetList(id, "")
+	return out, nil
 }
 
 // DeleteList deletes a list.
