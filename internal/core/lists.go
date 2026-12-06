@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gofrs/uuid/v5"
+	"github.com/knadh/listmonk/internal/listhooks"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
@@ -172,6 +173,7 @@ func (c *Core) CreateList(l models.List) (models.List, error) {
 		return models.List{}, echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorCreating", "name", "{globals.terms.list}", "error", pqErrMsg(err)))
 	}
+	c.notifyLists(listhooks.EventCreated, []int{newID})
 
 	return c.GetList(newID, "")
 }
@@ -189,6 +191,7 @@ func (c *Core) UpdateList(id int, l models.List) (models.List, error) {
 		return models.List{}, echo.NewHTTPError(http.StatusBadRequest,
 			c.i18n.Ts("globals.messages.notFound", "name", "{globals.terms.list}"))
 	}
+	c.notifyLists(listhooks.EventUpdated, []int{id})
 
 	return c.GetList(id, "")
 }
@@ -208,10 +211,20 @@ func (c *Core) DeleteLists(ids []int, query string, getAll bool, permittedIDs []
 		queryStr = makeSearchString(query)
 	}
 
-	if _, err := c.q.DeleteLists.Exec(pq.Array(ids), queryStr, getAll, pq.Array(permittedIDs)); err != nil {
+	var deleted []int
+	if err := c.q.DeleteLists.Select(&deleted, pq.Array(ids), queryStr, getAll, pq.Array(permittedIDs)); err != nil {
 		c.log.Printf("error deleting lists: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("globals.messages.errorDeleting", "name", "{globals.terms.lists}", "error", pqErrMsg(err)))
 	}
+	c.notifyLists(listhooks.EventDeleted, deleted)
+
 	return nil
+}
+
+// notifyLists tells the NotifyLists hook, if any, that lists changed.
+func (c *Core) notifyLists(event string, listIDs []int) {
+	if c.h != nil && c.h.NotifyLists != nil && len(listIDs) > 0 {
+		c.h.NotifyLists(event, listIDs)
+	}
 }
