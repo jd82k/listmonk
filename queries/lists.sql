@@ -99,7 +99,8 @@ AND (
 AND CASE
     -- Optional list IDs based on user permission.
     WHEN $7 = TRUE THEN TRUE ELSE id = ANY($8::INT[])
-END;
+END
+RETURNING id;
 
 -- name: get-list-charts
 -- Fill missing weeks, including empty/new lists absent from the cached view.
