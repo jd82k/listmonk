@@ -21,6 +21,16 @@ Supported variables:
 | `LISTMONK_db__ssl_mode`        | disable        |
 
 
+### Lists webhook
+To let another service know when lists change, set `webhooks.lists_url` (`LISTMONK_webhooks__lists_url`) and, to sign the notifications, `webhooks.lists_secret` (`LISTMONK_webhooks__lists_secret`). Whenever lists are created, updated or deleted (one notification for a bulk delete), listmonk posts:
+
+```json
+{"id": "4f0b…", "event": "list.deleted", "list_ids": [3, 4], "occurred_at": "2026-12-06T10:00:00Z"}
+```
+
+`event` is `list.created`, `list.updated` or `list.deleted`. The notification only names the lists: read them through the [lists API](apis/lists.md). With a secret, the `X-Listmonk-Signature` header is `sha256=` followed by the hex HMAC-SHA256 of the body. Notifications are sent in the background, without following redirects; a failed one is retried after 5 seconds, 30 seconds and 2 minutes, with the same `id`, then logged. They may arrive late, twice or out of order, so the receiver should read the current lists rather than rely on the order.
+
+
 ### Customizing system templates
 See [system templates](templating.md#system-templates).
 
