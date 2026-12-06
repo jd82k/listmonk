@@ -1,0 +1,9 @@
+# The fixes in "patched", applied in this order: one line each, the branch, a link to its pull
+# request or issue upstream, and what it fixes, separated by tabs. Take a line out once upstream
+# has released the fix (PATCHED.md lists it under "Fixes now in the release").
+# listmonk takes no pull requests for now (CONTRIBUTING.md): a branch links to itself until it does.
+# Made for v6.2.0: master has a new admin frontend; feat/cap-captcha and feat/resend-bounces are the
+# same changes on master.
+fork/cap-captcha-v6.2.0	https://github.com/jd82k/listmonk/tree/feat/cap-captcha	No captcha that runs on one's own server with a check of the browser, only ALTCHA's puzzle or hCaptcha's service
+fork/resend-bounces-v6.2.0	https://github.com/knadh/listmonk/issues/2827	No bounce webhook for Resend, which keeps the Return-Path, so its bounces and complaints never reach listmonk
+fork/list-webhooks-v6.2.0	https://github.com/jd82k/listmonk/tree/feat/list-webhooks	No notification when lists are created, updated or deleted, so a service keeping a copy of the lists has to keep polling them
