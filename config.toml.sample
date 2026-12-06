@@ -22,3 +22,9 @@ max_lifetime = "300s"
 
 # Optional space separated Postgres DSN params. eg: "application_name=listmonk gssencmode=disable"
 params = ""
+
+# Optional. Post a signed notification to this URL whenever lists are created,
+# updated or deleted (see the configuration docs). Empty sends nothing.
+[webhooks]
+lists_url = ""
+lists_secret = ""

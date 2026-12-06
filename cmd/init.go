@@ -45,6 +45,7 @@ import (
 	"github.com/knadh/listmonk/internal/captcha"
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/i18n"
+	"github.com/knadh/listmonk/internal/listhooks"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/internal/media/providers/filesystem"
@@ -687,9 +688,16 @@ func initCore(fnNotify func(sub models.Subscriber, listIDs []int) (int, error), 
 		lo.Fatalf("error unmarshalling bounce config: %v", err)
 	}
 
+	// Lists webhook, set in the config (webhooks.lists_url, webhooks.lists_secret).
+	lists := listhooks.New(listhooks.Opt{
+		URL:    ko.String("webhooks.lists_url"),
+		Secret: ko.String("webhooks.lists_secret"),
+	}, lo)
+
 	// Initialize the CRUD core.
 	return core.New(opt, &core.Hooks{
 		SendOptinConfirmation: fnNotify,
+		NotifyLists:           lists.Notify,
 	})
 }
 
