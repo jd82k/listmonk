@@ -20,6 +20,7 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/knadh/koanf/v2"
+	"github.com/knadh/listmonk/internal/bounce/webhooks"
 	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
@@ -244,6 +245,76 @@ func validateSettings(s models.Settings) error {
 		check(reserve >= 0 && reserve <= 1_000_000_000, p+"reserve", "must be between 0 and 1000000000")
 	}
 
+	// channelBounces validates a channel's bounce settings: those in use need
+	// what their provider and mailbox need.
+	channelBounces := func(b models.ChannelBounces, p string) {
+		p += "bounces."
+		w, wp := b.Webhook, p+"webhook."
+		if w.Provider != "" {
+			enum(w.Provider, wp+"provider", models.BounceProviders...)
+		}
+		on := b.Enabled && w.Provider != ""
+		switch w.Provider {
+		case "sendgrid", "forwardemail", "lettermint", "resend", "mailgun":
+			text(w.Key, wp+"key", on)
+		case "postmark":
+			text(w.Username, wp+"username", on)
+			text(w.Password, wp+"password", on)
+		case "azure":
+			text(w.SharedSecret, wp+"shared_secret", on)
+		case "ses":
+			check(!on || len(w.TopicARNs) > 0, wp+"topic_arns", "must have an SNS topic ARN")
+		}
+		if w.Provider == "resend" && w.Key != "" {
+			_, e := webhooks.NewResend(w.Key)
+			check(e == nil, wp+"key", "must be a Resend signing secret (whsec_...)")
+		}
+		if w.Provider == "sendgrid" && w.Key != "" {
+			// The webhook constructor expects an ECDSA public key.
+			kb, e := base64.StdEncoding.DecodeString(w.Key)
+			var key any
+			if e == nil {
+				key, e = x509.ParsePKIXPublicKey(kb)
+			}
+			_, ok := key.(*ecdsa.PublicKey)
+			check(e == nil && ok, wp+"key", "must be a base64-encoded ECDSA public key")
+		}
+		if w.SharedSecretHeader != "" {
+			check(settingsHTTPHdr(w.SharedSecretHeader), wp+"shared_secret_header", "must be an HTTP header name")
+		}
+		check(len(w.TopicARNs) <= 100, wp+"topic_arns", "must have at most 100 entries")
+		for i, arn := range w.TopicARNs {
+			parts := strings.SplitN(arn, ":", 6)
+			check(len(parts) == 6 && parts[0] == "arn" && parts[1] != "" && parts[2] == "sns" && parts[3] != "" && parts[4] != "" && parts[5] != "",
+				fmt.Sprintf("%stopic_arns[%d]", wp, i), "must be an SNS topic ARN")
+		}
+
+		// A mailbox in use needs connection details and a scan interval.
+		v, mp := b.Mailbox, p+"mailbox."
+		on = b.Enabled && v.Enabled
+		if on || v.Type != "" {
+			enum(v.Type, mp+"type", "pop", "imap")
+		}
+		if on || v.Host != "" {
+			check(settingsHost(v.Host), mp+"host", "must be a hostname or IP address without a port")
+		}
+		if on || v.Port != 0 {
+			check(v.Port >= 1 && v.Port <= 65535, mp+"port", "must be between 1 and 65535")
+		}
+		if on || v.AuthProtocol != "" {
+			enum(v.AuthProtocol, mp+"auth_protocol", "none", "userpass")
+		}
+		text(v.Username, mp+"username", on && v.AuthProtocol != "none")
+		text(v.Password, mp+"password", false)
+		text(v.Folder, mp+"folder", false)
+		if v.ReturnPath != "" {
+			addr(v.ReturnPath, mp+"return_path")
+		}
+		if on || v.ScanInterval != "" {
+			duration(v.ScanInterval, mp+"scan_interval", time.Minute, math.MaxInt64)
+		}
+	}
+
 	// fromAddresses validates a channel's From addresses and domains.
 	fromAddresses := func(values []string, p string) {
 		check(len(values) <= 100, p+"from_addresses", "must have at most 100 entries")
@@ -299,6 +370,7 @@ func validateSettings(s models.Settings) error {
 		}
 
 		channelSending(v.Priority, v.Limits, v.Reserve, p)
+		channelBounces(v.Bounces, p)
 
 		fromAddresses(v.FromAddresses, p)
 	}
@@ -323,6 +395,7 @@ func validateSettings(s models.Settings) error {
 			duration(v.Timeout, p+"timeout", 0, math.MaxInt64)
 		}
 		channelSending(v.Priority, v.Limits, v.Reserve, p)
+		channelBounces(v.Bounces, p)
 		fromAddresses(v.FromAddresses, p)
 	}
 
@@ -375,74 +448,6 @@ func validateSettings(s models.Settings) error {
 		check(ok, "bounce.actions."+name, "is required")
 		check(v.Count > 0, "bounce.actions."+name+".count", "must be positive")
 		enum(v.Action, "bounce.actions."+name+".action", "none", "unsubscribe", "blocklist", "delete")
-	}
-
-	// Bounce webhooks.
-	webhooks := s.BounceEnabled && s.BounceEnableWebhooks
-	text(s.BounceSendgrid.Key, "bounce.sendgrid.key", webhooks && s.BounceSendgrid.Enabled)
-	if s.BounceSendgrid.Key != "" {
-		// The webhook constructor expects an ECDSA public key.
-		b, e := base64.StdEncoding.DecodeString(s.BounceSendgrid.Key)
-		var key any
-		if e == nil {
-			key, e = x509.ParsePKIXPublicKey(b)
-		}
-
-		_, ok := key.(*ecdsa.PublicKey)
-		check(e == nil && ok, "bounce.sendgrid.key", "must be a base64-encoded ECDSA public key")
-	}
-
-	text(s.BounceAzure.SharedSecret, "bounce.azure.shared_secret", webhooks && s.BounceAzure.Enabled)
-	if s.BounceAzure.SharedSecretHeader != "" {
-		check(settingsHTTPHdr(s.BounceAzure.SharedSecretHeader), "bounce.azure.shared_secret_header", "must be an HTTP header name")
-	}
-
-	text(s.BouncePostmark.Username, "bounce.postmark.username", webhooks && s.BouncePostmark.Enabled)
-	text(s.BouncePostmark.Password, "bounce.postmark.password", webhooks && s.BouncePostmark.Enabled)
-	text(s.BounceForwardEmail.Key, "bounce.forwardemail.key", webhooks && s.BounceForwardEmail.Enabled)
-	text(s.BounceLettermint.Key, "bounce.lettermint.key", webhooks && s.BounceLettermint.Enabled)
-
-	// Migrated SES settings may have no topics yet. An empty allowlist safely
-	// rejects all notifications until topics are configured.
-	for i, arn := range s.BounceSES.TopicARNs {
-		parts := strings.SplitN(arn, ":", 6)
-		check(len(parts) == 6 && parts[0] == "arn" && parts[1] != "" && parts[2] == "sns" && parts[3] != "" && parts[4] != "" && parts[5] != "",
-			fmt.Sprintf("bounce.ses.topic_arns[%d]", i), "must be an SNS topic ARN")
-	}
-
-	// Enabled bounce mailboxes need connection details + scan interval.
-	clear(seen)
-	for i, v := range s.BounceBoxes {
-		p := fmt.Sprintf("bounce.mailboxes[%d].", i)
-		uuid(v.UUID, p+"uuid")
-
-		enabled := s.BounceEnabled && v.Enabled
-		if enabled || v.Type != "" {
-			enum(v.Type, p+"type", "pop")
-		}
-
-		if enabled || v.Host != "" {
-			check(settingsHost(v.Host), p+"host", "must be a hostname or IP address without a port")
-		}
-
-		if enabled || v.Port != 0 {
-			check(v.Port >= 1 && v.Port <= 65535, p+"port", "must be between 1 and 65535")
-		}
-
-		if enabled || v.AuthProtocol != "" {
-			enum(v.AuthProtocol, p+"auth_protocol", "none", "userpass")
-		}
-
-		text(v.Username, p+"username", enabled && v.AuthProtocol != "none")
-		text(v.Password, p+"password", false)
-
-		if v.ReturnPath != "" {
-			addr(v.ReturnPath, p+"return_path")
-		}
-
-		if enabled || v.ScanInterval != "" {
-			duration(v.ScanInterval, p+"scan_interval", time.Minute, math.MaxInt64)
-		}
 	}
 
 	// Scheduled maintenance.
@@ -587,7 +592,7 @@ func settingsWithKey(cur models.Settings, key string, value json.RawMessage) (mo
 		switch key {
 		// Array values.
 		case "app.from_email", "app.notify_emails", "privacy.exportable", "privacy.domain_blocklist",
-			"privacy.domain_allowlist", "security.trusted_urls", "upload.extensions", "smtp", "messengers", "bounce.mailboxes", "sending.groups":
+			"privacy.domain_allowlist", "security.trusted_urls", "upload.extensions", "smtp", "messengers", "sending.groups":
 			value = json.RawMessage("[]")
 		default:
 			return models.Settings{}, fmt.Errorf("%s: must not be null", key)

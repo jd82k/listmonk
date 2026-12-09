@@ -50,6 +50,55 @@ function normalizeSending(ch) {
   ch.reserve = ch.limits.length ? (Number(ch.reserve) || 0) : 0;
 }
 
+// A channel's bounce settings with every field the form binds to. Topic ARNs
+// are edited one per line.
+function normalizeBounces(b) {
+  const w = b?.webhook || {};
+  const m = b?.mailbox || {};
+  return {
+    enabled: !!b?.enabled,
+    webhook: {
+      provider: w.provider || '',
+      key: w.key || '',
+      username: w.username || '',
+      password: w.password || '',
+      shared_secret: w.shared_secret || '',
+      shared_secret_header: w.shared_secret_header || '',
+      topic_arns: (w.topic_arns || []).join('\n'),
+    },
+    mailbox: {
+      enabled: !!m.enabled,
+      type: m.type || 'imap',
+      host: m.host || '',
+      port: m.port || (m.type === 'pop' ? 995 : 993),
+      auth_protocol: m.auth_protocol || 'userpass',
+      username: m.username || '',
+      password: m.password || '',
+      folder: m.folder || '',
+      tls_enabled: m.tls_enabled ?? true,
+      tls_skip_verify: !!m.tls_skip_verify,
+      scan_interval: m.scan_interval || '15m',
+      return_path: m.return_path || '',
+    },
+  };
+}
+
+// Prepares a channel's bounce settings for saving. Returns the name of a secret
+// that holds part of a masked value, if any.
+function prepareBounces(ch, name) {
+  const b = ch.bounces;
+  b.webhook.topic_arns = b.webhook.topic_arns.split('\n').map((v) => v.trim()).filter((v) => v !== '');
+  let dummy = '';
+  [[b.webhook, 'key'], [b.webhook, 'password'], [b.webhook, 'shared_secret'], [b.mailbox, 'password']].forEach(([obj, key]) => {
+    if (isDummy(obj[key])) {
+      obj[key] = '';
+    } else if (hasDummy(obj[key])) {
+      dummy = `${name} bounces`;
+    }
+  });
+  return dummy;
+}
+
 function isDummy(pwd) {
   return !pwd || (pwd.match(/•/g) || []).length === pwd.length;
 }
@@ -91,6 +140,7 @@ function component(settings, userRoles, listRoles) {
       d.smtp[i].priority ??= 1;
       d.smtp[i].limits ||= [];
       d.smtp[i].reserve ??= 0;
+      d.smtp[i].bounces = normalizeBounces(d.smtp[i].bounces);
     }
 
     // Messengers render as collapsible accordions too.
@@ -101,6 +151,7 @@ function component(settings, userRoles, listRoles) {
       m.priority ??= 1;
       m.limits ||= [];
       m.reserve ??= 0;
+      m.bounces = normalizeBounces(m.bounces);
     });
 
     // Sending groups, of the channels' UUIDs.
@@ -114,15 +165,6 @@ function component(settings, userRoles, listRoles) {
     // Domain block/allow lists, convert array to multi-line string.
     d['privacy.domain_blocklist'] = (d['privacy.domain_blocklist'] || []).join('\n');
     d['privacy.domain_allowlist'] = (d['privacy.domain_allowlist'] || []).join('\n');
-
-    // Ensure there's always at least one bounce mailbox to bind the enable switch to.
-    if (!Array.isArray(d['bounce.mailboxes']) || d['bounce.mailboxes'].length === 0) {
-      d['bounce.mailboxes'] = [{
-        enabled: false, type: 'pop', host: '', port: 995, auth_protocol: 'userpass',
-        username: '', password: '', return_path: '', tls_enabled: true, tls_skip_verify: false,
-        scan_interval: '15m',
-      }];
-    }
 
     return d;
   };
@@ -372,7 +414,7 @@ function component(settings, userRoles, listRoles) {
         username: '', password: '', email_headers: [], strEmailHeaders: '[]', showHeaders: false,
         from_addresses: [], max_conns: 10, max_msg_retries: 2, msg_retry_delay: '10ms',
         idle_timeout: '15s', wait_timeout: '5s', tls_type: 'STARTTLS', tls_skip_verify: false,
-        priority: 1, limits: [], reserve: 0,
+        priority: 1, limits: [], reserve: 0, bounces: normalizeBounces(),
         open: true,
       });
       this.$nextTick(() => {
@@ -466,12 +508,27 @@ function component(settings, userRoles, listRoles) {
       this.form.messengers.push({
         uuid: newUUID(), enabled: true, root_url: '', name: '', username: '', password: '',
         max_conns: 25, max_msg_retries: 2, timeout: '5s', from_addresses: [],
-        priority: 1, limits: [], reserve: 0, open: true,
+        priority: 1, limits: [], reserve: 0, bounces: normalizeBounces(), open: true,
       });
       this.$nextTick(() => {
         const items = document.querySelectorAll('.messengers input[placeholder="mymessenger"]');
         items[items.length - 1]?.focus();
       });
+    },
+
+    // Empties a channel's masked webhook secrets when its provider changes: the
+    // saved ones are the old provider's.
+    clearMaskedWebhook(item) {
+      ['key', 'password', 'shared_secret'].forEach((k) => {
+        if (item.bounces.webhook[k] && isDummy(item.bounces.webhook[k])) {
+          item.bounces.webhook[k] = '';
+        }
+      });
+    },
+
+    // The URL that a channel's provider posts bounce notifications to.
+    webhookURL(item) {
+      return `${(this.form['app.root_url'] || '').replace(/\/+$/, '')}/webhooks/channel/${item.uuid}`;
     },
 
     async removeMessenger(n) {
@@ -521,29 +578,14 @@ function component(settings, userRoles, listRoles) {
           ? JSON.parse(form.smtp[i].strEmailHeaders) : [];
 
         normalizeSending(form.smtp[i]);
-      }
-
-      // Bounce mailboxes.
-      for (let i = 0; i < form['bounce.mailboxes'].length; i += 1) {
-        form['bounce.mailboxes'][i].host = form['bounce.mailboxes'][i].host?.trim();
-        if (isDummy(form['bounce.mailboxes'][i].password)) {
-          form['bounce.mailboxes'][i].password = '';
-        } else if (hasDummy(form['bounce.mailboxes'][i].password)) {
-          dummy = `bounce #${i + 1}`;
-        }
+        dummy = prepareBounces(form.smtp[i], `smtp #${i + 1}`) || dummy;
       }
 
       const nested = [
         [form['upload.s3'], 'aws_secret_access_key', 's3'],
-        [form['bounce.sendgrid'], 'key', 'sendgrid'],
-        [form['bounce.azure'], 'shared_secret', 'azure shared secret'],
         [form['security.captcha'].hcaptcha, 'secret', 'captcha'],
         [form['security.captcha'].cap, 'secret', 'captcha'],
         [form['security.oidc'], 'client_secret', 'oidc'],
-        [form['bounce.postmark'], 'password', 'postmark'],
-        [form['bounce.forwardemail'], 'key', 'forwardemail'],
-        [form['bounce.lettermint'], 'key', 'lettermint'],
-        [form['bounce.resend'], 'key', 'resend'],
       ];
       nested.forEach(([obj, key, name]) => {
         if (isDummy(obj[key])) {
@@ -555,6 +597,7 @@ function component(settings, userRoles, listRoles) {
 
       for (let i = 0; i < form.messengers.length; i += 1) {
         normalizeSending(form.messengers[i]);
+        dummy = prepareBounces(form.messengers[i], `messenger #${i + 1}`) || dummy;
         if (isDummy(form.messengers[i].password)) {
           form.messengers[i].password = '';
         } else if (hasDummy(form.messengers[i].password)) {

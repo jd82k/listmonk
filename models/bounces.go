@@ -16,6 +16,7 @@ type Bounce struct {
 	ID        int             `db:"id" json:"id"`
 	Type      string          `db:"type" json:"type"`
 	Source    string          `db:"source" json:"source"`
+	Channel   string          `db:"channel" json:"channel"`
 	Meta      json.RawMessage `db:"meta" json:"meta"`
 	CreatedAt time.Time       `db:"created_at" json:"created_at"`
 

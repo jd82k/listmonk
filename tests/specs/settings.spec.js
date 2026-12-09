@@ -298,31 +298,37 @@ test.describe('Settings', () => {
     await expect(urls).toBeEmpty();
   });
 
-  test('persists bounce actions and gates mailbox and webhook controls', async ({ page }) => {
+  test('persists bounce actions and the bounce settings of each SMTP server', async ({ page }) => {
     await tab(page, 'Bounces').click();
     await page.getByRole('switch', { name: 'Enable bounce processing', exact: true }).check();
     const hard = page.getByRole('group', { name: 'Hard', exact: true });
     await hard.getByRole('spinbutton').fill('3');
     await hard.getByRole('combobox').selectOption('unsubscribe');
-    const mailbox = page.getByRole('switch', { name: 'Enable bounce mailbox', exact: true });
+    await page.getByRole('switch', { name: /^Enable bounce webhooks/ }).check();
+
+    await tab(page, 'SMTP').click();
+    const server = smtpServers(page).first();
+    await server.locator('summary').click();
+    const bounces = server.getByRole('group', { name: 'Bounces', exact: true });
+    await bounces.getByRole('switch', { name: /^Take this channel's bounces/ }).check();
+    await bounces.getByRole('combobox', { name: /^Provider/ }).selectOption('ses');
+    await expect(bounces.getByRole('textbox', { name: /^Bounce webhook URL/ })).toHaveValue(/\/webhooks\/channel\/[0-9a-f-]{36}$/);
+    await bounces.getByPlaceholder('arn:aws:sns:us-east-1:123456789012:bounces').fill('arn:aws:sns:us-east-1:123456789012:bounces');
+    const mailbox = bounces.getByRole('switch', { name: /^Enable bounce mailbox/ });
     await mailbox.check();
-    await expect(page.getByPlaceholder('bounce.yourmailserver.net')).toBeVisible();
+    await expect(bounces.getByPlaceholder('imap.example.com')).toBeVisible();
     await mailbox.uncheck();
-    await expect(page.getByPlaceholder('bounce.yourmailserver.net')).toHaveCount(0);
-    const webhooks = page.getByRole('switch', { name: /^Enable bounce webhooks/ });
-    await webhooks.check();
-    await page.getByRole('group', { name: 'SES', exact: true }).getByRole('switch').check();
+    await expect(bounces.getByPlaceholder('imap.example.com')).toHaveCount(0);
     await save(page);
     expect(await settings(page)).toMatchObject({
-      'bounce.enabled': true, 'bounce.webhooks_enabled': true, 'bounce.ses': { enabled: true, topic_arns: [] },
+      'bounce.enabled': true, 'bounce.webhooks_enabled': true,
       'bounce.actions': { hard: { count: 3, action: 'unsubscribe' } },
-      'bounce.mailboxes': [{ enabled: false }],
+      smtp: [{ bounces: { enabled: true, webhook: { provider: 'ses', topic_arns: ['arn:aws:sns:us-east-1:123456789012:bounces'] }, mailbox: { enabled: false } } }],
     });
     await page.reload();
+    await tab(page, 'Bounces').click();
     await expect(hard.getByRole('spinbutton')).toHaveValue('3');
     await expect(hard.getByRole('combobox')).toHaveValue('unsubscribe');
-    await webhooks.uncheck();
-    await expect(page.getByRole('group', { name: 'SES', exact: true })).toHaveCount(0);
   });
 
   test('saves independent admin and public appearance editors', async ({ page }) => {

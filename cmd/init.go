@@ -41,7 +41,6 @@ import (
 	"github.com/knadh/koanf/v2"
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/knadh/listmonk/internal/bounce"
-	"github.com/knadh/listmonk/internal/bounce/mailbox"
 	"github.com/knadh/listmonk/internal/captcha"
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/i18n"
@@ -171,14 +170,7 @@ type Config struct {
 		Extensions  []string
 	}
 
-	BounceWebhooksEnabled     bool
-	BounceSESEnabled          bool
-	BounceAzureEnabled        bool
-	BounceSendgridEnabled     bool
-	BouncePostmarkEnabled     bool
-	BounceForwardemailEnabled bool
-	BounceLettermintEnabled   bool
-	BounceResendEnabled       bool
+	BounceWebhooksEnabled bool
 
 	PermissionsRaw json.RawMessage
 	Permissions    map[string]struct{}
@@ -597,13 +589,6 @@ func initConstConfig(ko *koanf.Koanf) *Config {
 	c.Privacy.DomainAllowlist = ko.Strings("privacy.domain_allowlist")
 
 	c.BounceWebhooksEnabled = ko.Bool("bounce.webhooks_enabled")
-	c.BounceSESEnabled = ko.Bool("bounce.ses.enabled")
-	c.BounceAzureEnabled = ko.Bool("bounce.azure.enabled")
-	c.BounceSendgridEnabled = ko.Bool("bounce.sendgrid.enabled")
-	c.BouncePostmarkEnabled = ko.Bool("bounce.postmark.enabled")
-	c.BounceForwardemailEnabled = ko.Bool("bounce.forwardemail.enabled")
-	c.BounceLettermintEnabled = ko.Bool("bounce.lettermint.enabled")
-	c.BounceResendEnabled = ko.Bool("bounce.resend.enabled")
 	c.HasLegacyUser = ko.Exists("app.admin_username") || ko.Exists("app.admin_password")
 
 	// Fixed during build time so that it doesn't change across restarts.
@@ -868,85 +853,38 @@ func initNotifs(fs stuffbin.FileSystem, i *i18n.I18n, em notifs.Messenger, u *Ur
 	}, tpls, txtTpls, em, lo)
 }
 
-// initBounceManager initializes the bounce manager that scans mailboxes and listens to webhooks
-// for incoming bounce events.
+// initBounceManager initializes the bounce manager that takes the bounces of each
+// SMTP server and messenger from its webhook URL and mailbox.
 func initBounceManager(cb func(models.Bounce) error, stmt *sqlx.Stmt, lo *log.Logger, ko *koanf.Koanf) *bounce.Manager {
 	opt := bounce.Opt{
 		WebhooksEnabled: ko.Bool("bounce.webhooks_enabled"),
-		SES: struct {
-			Enabled   bool
-			TopicARNs []string
-		}{
-			ko.Bool("bounce.ses.enabled"),
-			ko.Strings("bounce.ses.topic_arns"),
-		},
-		AzureEnabled:            ko.Bool("bounce.azure.enabled"),
-		AzureSharedSecret:       ko.String("bounce.azure.shared_secret"),
-		AzureSharedSecretHeader: ko.String("bounce.azure.shared_secret_header"),
-		Sendgrid: struct {
-			Enabled bool
-			Key     string
-		}{
-			ko.Bool("bounce.sendgrid.enabled"),
-			ko.String("bounce.sendgrid.key"),
-		},
-		Postmark: struct {
-			Enabled  bool
-			Username string
-			Password string
-		}{
-			ko.Bool("bounce.postmark.enabled"),
-			ko.String("bounce.postmark.username"),
-			ko.String("bounce.postmark.password"),
-		},
-		ForwardEmail: struct {
-			Enabled bool
-			Key     string
-		}{
-			ko.Bool("bounce.forwardemail.enabled"),
-			ko.String("bounce.forwardemail.key"),
-		},
-		Lettermint: struct {
-			Enabled bool
-			Key     string
-		}{
-			ko.Bool("bounce.lettermint.enabled"),
-			ko.String("bounce.lettermint.key"),
-		},
-		Resend: struct {
-			Enabled bool
-			Key     string
-		}{
-			ko.Bool("bounce.resend.enabled"),
-			ko.String("bounce.resend.key"),
-		},
-		RecordBounceCB: cb,
+		RecordBounceCB:  cb,
 	}
 
-	// For now, only one mailbox is supported.
-	for _, b := range ko.Slices("bounce.mailboxes") {
-		if !b.Bool("enabled") {
-			continue
+	// The bounce settings of every enabled channel.
+	for _, key := range []string{"smtp", "messengers"} {
+		for i, item := range ko.Slices(key) {
+			if !item.Bool("enabled") || !item.Bool("bounces.enabled") {
+				continue
+			}
+
+			var b models.ChannelBounces
+			if err := item.UnmarshalWithConf("bounces", &b, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+				lo.Fatalf("error reading the bounce settings of %s %d: %v", key, i+1, err)
+			}
+
+			ch := bounce.Channel{UUID: item.String("uuid"), Name: item.String("name")}
+			if b.Webhook.Provider != "" {
+				ch.Webhook = &b.Webhook
+			}
+			if b.Mailbox.Enabled {
+				ch.Mailbox = &b.Mailbox
+			}
+			opt.Channels = append(opt.Channels, ch)
 		}
-
-		var boxOpt mailbox.Opt
-		if err := b.UnmarshalWithConf("", &boxOpt, koanf.UnmarshalConf{Tag: "json"}); err != nil {
-			lo.Fatalf("error reading bounce mailbox config: %v", err)
-		}
-
-		opt.MailboxType = b.String("type")
-		opt.MailboxEnabled = true
-		opt.Mailbox = boxOpt
-		break
 	}
 
-	// Initialize the bounce manager.
-	b, err := bounce.New(opt, &bounce.Queries{RecordQuery: stmt}, lo)
-	if err != nil {
-		lo.Fatalf("error initializing bounce manager: %v", err)
-	}
-
-	return b
+	return bounce.New(opt, &bounce.Queries{RecordQuery: stmt}, lo)
 }
 
 // initAbout initializes the app's /about API endpoint with the app and system info.

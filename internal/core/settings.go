@@ -59,7 +59,6 @@ func (c *Core) UpdateSettings(s models.Settings, renames ...Rename) error {
 	s.UploadExtensions = utils.NilToSlice(s.UploadExtensions)
 	s.SMTP = utils.NilToSlice(s.SMTP)
 	s.Messengers = utils.NilToSlice(s.Messengers)
-	s.BounceBoxes = utils.NilToSlice(s.BounceBoxes)
 	s.SendingGroups = utils.NilToSlice(s.SendingGroups)
 
 	// Marshal settings.
@@ -205,7 +204,6 @@ func (c *Core) UpdateSettingsByKey(key string, value json.RawMessage, renames ..
 		"upload.extensions",
 		"smtp",
 		"messengers",
-		"bounce.mailboxes",
 		"sending.groups":
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			value = json.RawMessage("[]")

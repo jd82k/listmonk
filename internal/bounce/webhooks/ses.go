@@ -98,13 +98,14 @@ func (s *SES) ProcessSubscription(b []byte) error {
 		return err
 	}
 
-	// Make an HTTP request to the sub/unsub URL.
-	u := n.SubscribeURL
-	if n.Type == "UnsubscriptionConfirmation" {
-		u = n.UnsubscribeURL
+	// An unsubscribe confirmation needs nothing: its SubscribeURL would subscribe
+	// the endpoint again.
+	if n.Type == "UnsubscribeConfirmation" {
+		return nil
 	}
 
-	resp, err := http.Get(u)
+	// Make an HTTP request to the subscribe URL.
+	resp, err := http.Get(n.SubscribeURL)
 	if err != nil {
 		return fmt.Errorf("error requesting subscription URL: %v", err)
 	}

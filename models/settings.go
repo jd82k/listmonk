@@ -128,6 +128,7 @@ type Settings struct {
 		Priority      int                 `json:"priority"`
 		Limits        []ChannelLimit      `json:"limits"`
 		Reserve       int                 `json:"reserve"`
+		Bounces       ChannelBounces      `json:"bounces"`
 	} `json:"smtp"`
 
 	Messengers []struct {
@@ -145,6 +146,7 @@ type Settings struct {
 		Priority      int            `json:"priority"`
 		Limits        []ChannelLimit `json:"limits"`
 		Reserve       int            `json:"reserve"`
+		Bounces       ChannelBounces `json:"bounces"`
 	} `json:"messengers"`
 
 	// SendingGroups are the sending groups of channels (SMTP servers and
@@ -164,50 +166,6 @@ type Settings struct {
 		Count  int    `json:"count"`
 		Action string `json:"action"`
 	} `json:"bounce.actions"`
-	BounceSES struct {
-		Enabled   bool     `json:"enabled"`
-		TopicARNs []string `json:"topic_arns"`
-	} `json:"bounce.ses"`
-	BounceSendgrid struct {
-		Enabled bool   `json:"enabled"`
-		Key     string `json:"key"`
-	} `json:"bounce.sendgrid"`
-	BounceAzure struct {
-		Enabled            bool   `json:"enabled"`
-		SharedSecret       string `json:"shared_secret"`
-		SharedSecretHeader string `json:"shared_secret_header"`
-	} `json:"bounce.azure"`
-	BouncePostmark struct {
-		Enabled  bool   `json:"enabled"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	} `json:"bounce.postmark"`
-	BounceForwardEmail struct {
-		Enabled bool   `json:"enabled"`
-		Key     string `json:"key"`
-	} `json:"bounce.forwardemail"`
-	BounceLettermint struct {
-		Enabled bool   `json:"enabled"`
-		Key     string `json:"key"`
-	} `json:"bounce.lettermint"`
-	BounceResend struct {
-		Enabled bool   `json:"enabled"`
-		Key     string `json:"key"`
-	} `json:"bounce.resend"`
-	BounceBoxes []struct {
-		UUID          string `json:"uuid"`
-		Enabled       bool   `json:"enabled"`
-		Type          string `json:"type"`
-		Host          string `json:"host"`
-		Port          int    `json:"port"`
-		AuthProtocol  string `json:"auth_protocol"`
-		ReturnPath    string `json:"return_path"`
-		Username      string `json:"username"`
-		Password      string `json:"password,omitempty"`
-		TLSEnabled    bool   `json:"tls_enabled"`
-		TLSSkipVerify bool   `json:"tls_skip_verify"`
-		ScanInterval  string `json:"scan_interval"`
-	} `json:"bounce.mailboxes"`
 
 	MaintenanceDB struct {
 		Vacuum         bool   `json:"vacuum"`
@@ -224,6 +182,61 @@ type Settings struct {
 type ChannelLimit struct {
 	Count    int    `json:"count"`
 	Duration string `json:"duration"`
+}
+
+// ChannelBounces is how the bounces of messages sent through one SMTP server or
+// messenger come back: notifications from its provider to the channel's own
+// webhook URL, and/or a mailbox that is scanned.
+type ChannelBounces struct {
+	Enabled bool           `json:"enabled"`
+	Webhook ChannelWebhook `json:"webhook"`
+	Mailbox ChannelMailbox `json:"mailbox"`
+}
+
+// ChannelWebhook is the provider whose bounce notifications a channel's webhook
+// URL takes, and what checks that they come from it.
+type ChannelWebhook struct {
+	// Provider is one of BounceProviders, or "" for none.
+	Provider string `json:"provider"`
+
+	// Key is the signing or verification key of SendGrid, Forward Email,
+	// Lettermint, Resend and Mailgun.
+	Key string `json:"key,omitempty"`
+
+	// Username and Password are Postmark's basic auth.
+	Username string `json:"username"`
+	Password string `json:"password,omitempty"`
+
+	// SharedSecret is sent by Azure in the header SharedSecretHeader.
+	SharedSecret       string `json:"shared_secret,omitempty"`
+	SharedSecretHeader string `json:"shared_secret_header"`
+
+	// TopicARNs are the SNS topics that Amazon SES notifications may come from.
+	TopicARNs []string `json:"topic_arns"`
+}
+
+// BounceProviders are the providers whose bounce notifications a channel's
+// webhook can take.
+var BounceProviders = []string{"resend", "sendgrid", "postmark", "forwardemail", "lettermint", "mailgun", "ses", "azure"}
+
+// ChannelMailbox is a POP or IMAP mailbox that a channel's bounces arrive in.
+type ChannelMailbox struct {
+	Enabled       bool   `json:"enabled"`
+	Type          string `json:"type"` // pop or imap
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	AuthProtocol  string `json:"auth_protocol"`
+	Username      string `json:"username"`
+	Password      string `json:"password,omitempty"`
+	Folder        string `json:"folder"` // IMAP only
+	TLSEnabled    bool   `json:"tls_enabled"`
+	TLSSkipVerify bool   `json:"tls_skip_verify"`
+	ScanInterval  string `json:"scan_interval"`
+
+	// ReturnPath is the envelope sender (Return-Path) of an SMTP server's
+	// messages, so that their bounces come to this mailbox. A message's own
+	// Return-Path header comes first.
+	ReturnPath string `json:"return_path"`
 }
 
 // SendingGroup is a named group of channels (SMTP servers and messengers),
