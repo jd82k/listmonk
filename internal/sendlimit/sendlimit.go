@@ -167,9 +167,14 @@ type server struct {
 
 // Registry keeps the counts of all servers. It is safe for concurrent use.
 type Registry struct {
-	mu        sync.Mutex
-	servers   map[string]*server
-	pending   map[usageKey]int // sent, not written to the store yet
+	mu      sync.Mutex
+	servers map[string]*server
+	pending map[usageKey]int // sent, not written to the store yet
+
+	// systemWaiting is the number of system messages waiting for room: held
+	// campaign messages give way to them (Start).
+	systemWaiting int
+
 	store     Store
 	log       *log.Logger
 	now       func() time.Time
@@ -386,10 +391,21 @@ func (r *Registry) Start(h *Hold, kind Kind) (ok bool, wait time.Duration) {
 	if w, _ := s.waitFor(kind, nowSec, shortWindows); w > 0 {
 		return false, w
 	}
+	if r.systemWaiting > 0 {
+		return false, time.Second
+	}
 	s.held = max(s.held-1, 0)
 	h.held = false
 	h.sec = s.add(nowSec, 1)
 	return true, 0
+}
+
+// WaitingSystem marks a system message as waiting for room (+1) or done waiting
+// (-1). Held campaign messages are not started meanwhile.
+func (r *Registry) WaitingSystem(delta int) {
+	r.mu.Lock()
+	r.systemWaiting = max(r.systemWaiting+delta, 0)
+	r.mu.Unlock()
 }
 
 // Release gives back a slot that was not used to send.
@@ -453,9 +469,9 @@ func (r *Registry) Flush() {
 		return
 	}
 	r.mu.Lock()
-	pending := r.pending
-	if len(pending) > 0 {
-		r.pending = make(map[usageKey]int, len(pending))
+	var pending map[usageKey]int
+	if len(r.pending) > 0 {
+		pending, r.pending = r.pending, make(map[usageKey]int, len(r.pending))
 	}
 	prune := r.now().Sub(r.lastPrune) > pruneEvery
 	r.mu.Unlock()
@@ -463,6 +479,10 @@ func (r *Registry) Flush() {
 	for k, n := range pending {
 		if err := r.store.AddUsage(k.server, time.Unix(k.minute, 0), n); err != nil {
 			r.logf("error saving the sending count of SMTP server %s: %v", k.server, err)
+			// Tried again at the next flush.
+			r.mu.Lock()
+			r.pending[k] += n
+			r.mu.Unlock()
 		}
 	}
 	if prune {

@@ -303,6 +303,42 @@ func TestHeldMessagesKeepShortLimits(t *testing.T) {
 	}
 }
 
+// A held message that the top server's per-second limit holds back goes to
+// another server that may send it now.
+func TestHeldMovesToAFreeServer(t *testing.T) {
+	a, b := newFakeSMTP(t), newFakeSMTP(t)
+	as, bs := a.server("a"), b.server("b")
+	as.Limits = []sendlimit.Limit{{Count: 1, Duration: "1s"}}
+	as.Priority, bs.Priority = 1, 2
+	e := newEmailer(t, as, bs)
+
+	var holds []any
+	for range 3 {
+		h, _ := e.HoldCampaign("news@example.com")
+		holds = append(holds, h)
+	}
+	start := time.Now()
+	errs := make(chan error, len(holds))
+	for _, h := range holds {
+		go func() {
+			m := msg("news@example.com", true)
+			m.SendHold = h
+			errs <- e.Push(m)
+		}()
+	}
+	for range holds {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.got.Load() != 1 || b.got.Load() != 2 {
+		t.Fatalf("a got %d, b %d; want 1 and 2", a.got.Load(), b.got.Load())
+	}
+	if took := time.Since(start); took >= time.Second {
+		t.Fatalf("took %v: waited instead of using b", took)
+	}
+}
+
 func TestFromRoutingWithinUseFor(t *testing.T) {
 	tx, camp := newFakeSMTP(t), newFakeSMTP(t)
 	ts, cs := tx.server("tx"), camp.server("camp")

@@ -279,6 +279,7 @@ func (e *Emailer) Push(m models.Message) error {
 	)
 	// A held message counts in the server's limits shorter than a minute only
 	// now that it is sent: wait for them (they free within a minute).
+	// Meanwhile, another server that may send it now takes it, as Pick would.
 	for hold != nil {
 		ok, wait := e.limits.Start(hold, kind)
 		if ok {
@@ -289,7 +290,14 @@ func (e *Emailer) Push(m models.Message) error {
 			hold = nil
 			break
 		}
-		time.Sleep(wait)
+		if len(g.ids) > 1 {
+			if other, _ := e.limits.Pick(g.ids, kind, map[string]bool{hold.Server(): true}); other != nil {
+				e.limits.Release(hold)
+				hold = other
+				break
+			}
+		}
+		time.Sleep(min(wait, time.Second))
 	}
 
 	for {
@@ -300,7 +308,13 @@ func (e *Emailer) Push(m models.Message) error {
 					return lastErr
 				}
 				if wait > 0 && waited+wait <= maxPushWait {
+					if kind == sendlimit.System {
+						e.limits.WaitingSystem(1)
+					}
 					time.Sleep(wait)
+					if kind == sendlimit.System {
+						e.limits.WaitingSystem(-1)
+					}
 					waited += wait
 					continue
 				}
