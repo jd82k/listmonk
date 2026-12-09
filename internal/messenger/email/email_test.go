@@ -3,6 +3,7 @@ package email
 import (
 	"bufio"
 	"net"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,9 @@ type fakeSMTP struct {
 	reject atomic.Bool
 	got    atomic.Int64
 	wg     sync.WaitGroup
+
+	mu   sync.Mutex
+	last string // The last message's data.
 }
 
 func newFakeSMTP(t *testing.T) *fakeSMTP {
@@ -67,6 +71,7 @@ func (f *fakeSMTP) serve(c net.Conn) {
 			w("250 OK")
 		case cmd == "DATA":
 			w("354 go on")
+			var data strings.Builder
 			for {
 				l, err := r.ReadString('\n')
 				if err != nil {
@@ -75,7 +80,11 @@ func (f *fakeSMTP) serve(c net.Conn) {
 				if l == ".\r\n" {
 					break
 				}
+				data.WriteString(l)
 			}
+			f.mu.Lock()
+			f.last = data.String()
+			f.mu.Unlock()
 			f.got.Add(1)
 			w("250 queued")
 		case cmd == "QUIT":
@@ -122,6 +131,55 @@ func TestPush(t *testing.T) {
 	f.reject.Store(true)
 	if err := e.Push(msg("news@example.com", false)); err == nil {
 		t.Fatal("want the server's error")
+	}
+}
+
+// The campaign and subscriber of a campaign message go in the header that the
+// server's provider sends back in its notifications.
+func TestMessageRef(t *testing.T) {
+	f := newFakeSMTP(t)
+	last := func() string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.last
+	}
+	campaign := func() models.Message {
+		m := msg("news@example.com", true)
+		m.Headers = textproto.MIMEHeader{}
+		m.Headers.Set(models.EmailHeaderCampaignUUID, "6d4da0cc-5712-4de1-9d48-5388606e5705")
+		m.Headers.Set(models.EmailHeaderSubscriberUUID, "0c57e720-b0a4-4842-b3fa-d30142ed45a5")
+		return m
+	}
+	ref := `{"campaign":"6d4da0cc-5712-4de1-9d48-5388606e5705"}`
+
+	for _, c := range []struct {
+		provider string
+		msg      models.Message
+		want     string
+	}{
+		{"mailjet", campaign(), "X-Mj-Eventpayload: " + ref},
+		{"mailtrap", campaign(), "X-Mt-Custom-Variables: " + ref},
+		{"mailjet", msg("news@example.com", false), ""},
+		{"resend", campaign(), ""},
+		{"", campaign(), ""},
+	} {
+		s := f.server(c.provider)
+		s.Provider = c.provider
+		e, err := New(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Push(c.msg); err != nil {
+			t.Fatal(err)
+		}
+		got := last()
+		// On one line: Mailtrap reads the header unfolded.
+		if c.want != "" && !strings.Contains(got, "\n"+c.want+"\r\n") {
+			t.Fatalf("%s: want %q in\n%s", c.provider, c.want, got)
+		}
+		if c.want == "" && (strings.Contains(got, "X-Mj-Eventpayload") || strings.Contains(got, "X-Mt-Custom-Variables")) {
+			t.Fatalf("%s: want no reference header in\n%s", c.provider, got)
+		}
 	}
 }
 

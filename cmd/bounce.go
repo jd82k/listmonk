@@ -291,18 +291,11 @@ func (a *App) ChannelBounceWebhook(c *echo.Context) error {
 	}
 
 	// Those who unsubscribed at the provider, with the List-Unsubscribe header
-	// that some providers put in place of listmonk's, are unsubscribed from all
-	// their lists: they asked the sender for no more mail, not for one list.
-	// First, as it may fail and have the provider send the notification again:
-	// its bounces would be recorded twice.
-	if len(unsubs) > 0 {
-		n, err := a.core.UnsubscribeByEmails(unsubs)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			a.log.Printf("unsubscribed %d subscriber(s) who unsubscribed at %s (%s)", n, h.Provider, h.Channel)
-		}
+	// that some providers put in place of listmonk's. First, as it may fail and
+	// have the provider send the notification again: its bounces would be
+	// recorded twice.
+	if err := a.unsubscribeAtProvider(unsubs, h); err != nil {
+		return err
 	}
 
 	for _, b := range bounces {
@@ -312,6 +305,45 @@ func (a *App) ChannelBounceWebhook(c *echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, okResp{true})
+}
+
+// unsubscribeAtProvider unsubscribes those who unsubscribed at the provider of
+// the channel of h. One whose campaign message the provider sent back leaves
+// the campaign's lists, as with listmonk's own unsubscribe link. Any other
+// (an e-mail that was not a campaign's, one sent before listmonk asked the
+// provider for it, or one of a campaign since deleted) leaves all their lists:
+// which lists cannot be known, and the provider will not stop sending to them.
+func (a *App) unsubscribeAtProvider(unsubs []models.ProviderUnsubscribe, h *bounce.Hook) error {
+	var emails []string
+	for _, u := range unsubs {
+		if !reUUID.MatchString(u.CampaignUUID) {
+			emails = append(emails, u.Email)
+			continue
+		}
+		found, n, err := a.core.UnsubscribeByCampaignEmail(u.CampaignUUID, u.Email)
+		if err != nil {
+			return err
+		}
+		if !found {
+			emails = append(emails, u.Email)
+			continue
+		}
+		if n > 0 {
+			a.log.Printf("unsubscribed a subscriber from a campaign's lists who unsubscribed at %s (%s)", h.Provider, h.Channel)
+		}
+	}
+
+	if len(emails) > 0 {
+		n, err := a.core.UnsubscribeByEmails(emails)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			a.log.Printf("unsubscribed %d subscriber(s) from all lists who unsubscribed at %s (%s)", n, h.Provider, h.Channel)
+		}
+	}
+
+	return nil
 }
 
 // readBounceBody reads a bounce request's body, kept whole as the bounce's meta.

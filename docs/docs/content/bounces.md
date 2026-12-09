@@ -154,7 +154,7 @@ Mailjet replaces the Return-Path of the e-mails it sends with its own, so bounce
 
 A bounce that Mailjet marks `hard_bounce` is recorded as hard, any other as soft, and a spam complaint as a complaint. Blocked messages (ones that Mailjet did not send, often to an address that bounced before) are ignored. Grouped events (one request with several events) are taken too.
 
-Mailjet puts its own `List-Unsubscribe` header in every e-mail, in place of listmonk's, and it cannot be turned off. A recipient who unsubscribes with their mail program's unsubscribe button (Gmail's, for one) unsubscribes at Mailjet, and listmonk hears of it only through the `Unsubscribe` event: listmonk then unsubscribes them from all their lists. The unsubscribe link in the e-mail itself is still listmonk's.
+Mailjet puts its own `List-Unsubscribe` header in every e-mail, in place of listmonk's, and it cannot be turned off. A recipient who unsubscribes with their mail program's unsubscribe button (Gmail's, for one) unsubscribes at Mailjet, and listmonk hears of it only through the `Unsubscribe` event. listmonk puts the campaign's UUID in the `X-MJ-EventPayload` header of the campaign e-mails it sends through Mailjet, which Mailjet sends back in the event: listmonk then unsubscribes them from the campaign's lists, as its own unsubscribe link does. For an e-mail with no campaign (sent before this, not a campaign's, or of a campaign since deleted), it unsubscribes them from all their lists, as which lists cannot be known and Mailjet keeps sending to them. The unsubscribe link in the e-mail itself is still listmonk's.
 
 ## Mailtrap
 
@@ -166,7 +166,7 @@ Mailtrap replaces the Return-Path of the e-mails it sends with its own, so bounc
 
 A bounce is recorded as hard, a soft bounce as soft, and a spam complaint as a complaint. Rejected messages (to addresses already on Mailtrap's suppression list) are ignored.
 
-On the Bulk stream, Mailtrap puts its own `List-Unsubscribe` header in the e-mails. A recipient who unsubscribes with their mail program's unsubscribe button unsubscribes at Mailtrap, from all mail of the sending domain, and Mailtrap rejects later e-mails to them: on its `Unsubscribe` event, listmonk unsubscribes them from all their lists.
+On the Bulk stream, Mailtrap puts its own `List-Unsubscribe` header in the e-mails. A recipient who unsubscribes with their mail program's unsubscribe button unsubscribes at Mailtrap, from all mail of the sending domain, and Mailtrap rejects later e-mails to them. On its `Unsubscribe` event, listmonk unsubscribes them from the campaign's lists, which it puts in the `X-MT-Custom-Variables` header of the campaign e-mails it sends through Mailtrap, or from all their lists for an e-mail with no campaign.
 
 ## Exporting bounces
 
