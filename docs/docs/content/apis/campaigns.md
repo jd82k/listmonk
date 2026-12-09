@@ -75,7 +75,7 @@ Retrieve all campaigns.
                     "test-campaign"
                 ],
                 "template_id": 1,
-                "messenger": "email"
+                "messenger": "main"
             }
         ],
         "query": "",
@@ -138,7 +138,7 @@ curl -u "api_user:token" -X GET 'http://localhost:9000/api/campaigns/1'
             "test-campaign"
         ],
         "template_id": 1,
-        "messenger": "email"
+        "messenger": "main"
     }
 }
 ```
@@ -302,7 +302,7 @@ Create a new campaign.
 | body_source  | string     |          | If content_type is `visual`, the JSON block source of the body.                                                                                                                                 |
 | altbody      | string     |          | Alternate plain text body for HTML (and richtext) emails.                                                                                                                                       |
 | send_at      | string     |          | Timestamp to schedule campaign. Format: 'YYYY-MM-DDTHH:MM:SSZ'.                                                                                                                                 |
-| messenger    | string     |          | 'email' or a custom messenger defined in settings. Defaults to 'email' if not provided.                                                                                                         |
+| messenger    | string     |          | The name of a sending group, SMTP server or messenger. Defaults to the setting "Preselected for new campaigns".                                                                                                         |
 | template_id  | number     |          | Template ID to use. Defaults to default template if not provided.                                                                                                                               |
 | tags         | string\[\] |          | Tags to mark campaign.                                                                                                                                                                          |
 | headers      | JSON       |          | Key-value pairs to send as SMTP headers. Supports template expressions (e.g., `{{ .Subscriber.UUID }}`). Example: \[{"x-custom-header": "value"}, {"x-subscriber": "{{ .Subscriber.UUID }}"}\]. |
@@ -345,7 +345,7 @@ curl -u "api_user:token" 'http://localhost:9000/api/campaigns' -X POST -H 'Conte
         "content_type": "richtext",
         "tags": ["test"],
         "template_id": 1,
-        "messenger": "email",
+        "messenger": "main",
         "headers": {},
         "attribs": {}
     }
@@ -442,7 +442,7 @@ curl -u "api_user:token" -X PUT 'http://localhost:9000/api/campaigns/1/status' \
             "test-campaign"
         ],
         "template_id": 1,
-        "messenger": "email"
+        "messenger": "main"
     }
 }
 ```

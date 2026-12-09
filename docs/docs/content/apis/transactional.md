@@ -26,7 +26,7 @@ Referring to an existing subscriber in the DB requires either `subscribers:get` 
 | subject           | string     |          | Optional subject. If empty, the subject defined on the template is used    |
 | data              | JSON       |          | Optional nested JSON map. Available in the template as `{{ .Tx.Data.* }}`. |
 | headers           | JSON\[\]   |          | Optional array of email headers.                                           |
-| messenger         | string     |          | Messenger to send the message. Default is `email`.                         |
+| messenger         | string     |          | The sending group, SMTP server or messenger to send the message through, by name. Defaults to the setting "Transactional emails go through". |
 | content_type      | string     |          | Email format options include `html`, `markdown`, and `plain`.              |
 | altbody           | string     |          | Optional alternate plaintext body for multipart HTML emails.               |
 
