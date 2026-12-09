@@ -348,16 +348,15 @@ func main() {
 		// Close the campaign manager.
 		mgr.Close()
 
-		// Write the SMTP sending counts before the DB pool closes.
+		// Close the messenger pool, then write the SMTP sending counts of all that
+		// was sent before the DB pool closes.
+		for _, m := range app.messengers {
+			m.Close()
+		}
 		app.smtpLimits.Flush()
 
 		// Close the DB pool.
 		db.Close()
-
-		// Close the messenger pool.
-		for _, m := range app.messengers {
-			m.Close()
-		}
 
 		// Signal the close.
 		closerWait <- true

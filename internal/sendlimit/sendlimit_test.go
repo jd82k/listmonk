@@ -2,6 +2,7 @@ package sendlimit
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -396,5 +397,63 @@ func TestStartOnAGoneServer(t *testing.T) {
 	r2 := newReg(t, nil, c, map[string]Config{"b": {}})
 	if ok, wait := r2.Start(h, Campaign); ok || wait != 0 {
 		t.Fatalf("started on a server that is gone: %v, %v", ok, wait)
+	}
+}
+
+// Run with -race: Flush and Sent at the same time, with nothing to write at first.
+func TestFlushWhileSending(t *testing.T) {
+	st := &countingStore{}
+	r := New(st, nil)
+	if err := r.Register("a", Config{}); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				r.Flush()
+			}
+		}
+	}()
+	for range 2000 {
+		h, _ := r.Pick(ids("a"), Campaign, nil)
+		r.Sent(h)
+	}
+	close(stop)
+	r.Flush()
+	if got := st.total.Load(); got != 2000 {
+		t.Fatalf("stored %d, want 2000", got)
+	}
+}
+
+type countingStore struct{ total atomic.Int64 }
+
+func (c *countingStore) GetUsage(string, time.Time) ([]Usage, error) { return nil, nil }
+func (c *countingStore) AddUsage(_ string, _ time.Time, n int) error {
+	c.total.Add(int64(n))
+	return nil
+}
+func (c *countingStore) PruneUsage(time.Time) error { return nil }
+
+func TestHeldGiveWayToWaitingSystem(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(1, "1s")}}})
+	h, _ := r.HoldFor(ids("a"), Campaign)
+
+	r.WaitingSystem(1)
+	if ok, wait := r.Start(h, Campaign); ok || wait != time.Second {
+		t.Fatalf("started while a system message waits: %v, %v", ok, wait)
+	}
+	if s, _ := r.Pick(ids("a"), System, nil); s == nil {
+		t.Fatal("the system message got no slot")
+	}
+	r.WaitingSystem(-1)
+
+	c.add(time.Second)
+	if ok, _ := r.Start(h, Campaign); !ok {
+		t.Fatal("not started once the system message was sent")
 	}
 }
