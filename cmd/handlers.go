@@ -153,7 +153,7 @@ func initHTTPHandlers(e *echo.Echo, a *App) {
 		g.PUT("/api/settings", pm(a.UpdateSettings, auth.PermSettingsManage))
 		g.PUT("/api/settings/:key", pm(a.UpdateSettingsByKey, auth.PermSettingsManage))
 		g.POST("/api/settings/smtp/test", pm(a.TestSMTPSettings, auth.PermSettingsManage))
-		g.GET("/api/settings/smtp/usage", pm(a.GetSMTPUsage, auth.PermSettingsGet))
+		g.GET("/api/settings/sending/usage", pm(a.GetSendingUsage, auth.PermSettingsGet))
 		g.POST("/api/admin/reload", pm(a.ReloadApp, auth.PermSettingsManage))
 		g.GET("/api/logs", pm(a.GetLogs, auth.PermSettingsGet))
 		g.GET("/api/events", pm(a.EventStream, auth.PermSettingsGet))

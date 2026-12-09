@@ -1,9 +1,11 @@
-// Package sendlimit counts the messages each SMTP server sends and picks a server
-// that is still within its sending limits (eg: 10 a second, 100 a day).
+// Package sendlimit counts the messages each channel (SMTP server or messenger,
+// called a server here) sends and picks a server that is still within its
+// sending limits (eg: 10 a second, 100 a day).
 //
-// Counts are kept per second in memory. Servers with a limit of a minute or longer
-// also have their counts written to the database per minute, so that a restart does
-// not reset them.
+// Counts are kept in memory by the millisecond, in buckets of at most a tenth of
+// a server's shortest limit, and no span of a limit's length ever has more than
+// its count. Counts are also written to the database per minute, so that a
+// restart does not reset the limits of a minute or longer.
 package sendlimit
 
 import (
@@ -33,6 +35,9 @@ const (
 
 	// persistFrom is the shortest window whose counts are written to the database.
 	persistFrom = time.Minute
+
+	// minWait is the shortest wait, in milliseconds, waitFor returns.
+	minWait = 10
 
 	// cooldown is how long a server that failed to send is used only after the others.
 	cooldown = time.Minute
@@ -85,9 +90,9 @@ type Config struct {
 
 // Usage is the count of a server's messages in one minute, as stored.
 type Usage struct {
-	Server string    `db:"server"`
-	Minute time.Time `db:"minute"`
-	Count  int       `db:"count"`
+	Channel string    `db:"channel"`
+	Minute  time.Time `db:"minute"`
+	Count   int       `db:"count"`
 }
 
 // Store keeps the per-minute counts.
@@ -108,11 +113,11 @@ type WindowUsage struct {
 // released.
 type Hold struct {
 	server string
-	sec    int64
+	at     int64 // the first millisecond of the bucket it is counted in
 	kept   bool
 
 	// held is true while the slot is only taken in the limits of a minute or
-	// longer, before Start counts the message at the second it is sent.
+	// longer, before Start counts the message when it is sent.
 	held bool
 }
 
@@ -126,14 +131,17 @@ type usageKey struct {
 	minute int64 // unix seconds
 }
 
+// bucket counts the messages sent from its first to its last millisecond (unix).
+// Its messages leave a window only once the last of them is older than the
+// window, so that no span of the window's length has more than its count.
 type bucket struct {
-	sec int64
-	n   int
+	first, last int64
+	n           int
 }
 
 type window struct {
 	limit Limit
-	dur   int64 // seconds
+	dur   int64 // milliseconds
 	max   int
 
 	// head is the index of the first bucket in the window and count the
@@ -149,6 +157,10 @@ type server struct {
 	windows  []*window
 	persist  bool
 	buckets  []bucket
+
+	// span is how long after its first message a bucket takes more: a tenth of
+	// the server's shortest limit, at most a second.
+	span int64
 
 	// held is the number of campaign messages queued with a Hold that are not
 	// sent yet: they count in the limits of a minute or longer only.
@@ -226,16 +238,17 @@ func ValidateLimit(l Limit) error {
 // Register adds a server, or updates it if it was added before. A server with
 // limits of a minute or longer loads its counts from the store.
 func (r *Registry) Register(id string, cfg Config) error {
-	s := &server{id: id, priority: cfg.Priority, reserve: max(cfg.Reserve, 0)}
+	s := &server{id: id, priority: cfg.Priority, reserve: max(cfg.Reserve, 0), span: 1000}
 
 	var longest int64
 	for _, l := range cfg.Limits {
 		if err := ValidateLimit(l); err != nil {
-			return fmt.Errorf("SMTP server %s: limit %d/%s: %v", id, l.Count, l.Duration, err)
+			return fmt.Errorf("channel %s: limit %d/%s: %v", id, l.Count, l.Duration, err)
 		}
 		d, _ := ParseDuration(l.Duration)
-		w := &window{limit: l, dur: int64(d / time.Second), max: l.Count}
+		w := &window{limit: l, dur: d.Milliseconds(), max: l.Count}
 		s.windows = append(s.windows, w)
+		s.span = min(s.span, w.dur/10)
 		if d >= persistFrom {
 			s.persist = true
 		}
@@ -257,23 +270,23 @@ func (r *Registry) Register(id string, cfg Config) error {
 	if s.persist && r.store != nil {
 		now := r.now()
 		// A minute before the window too: a row counts at the end of its minute.
-		rows, err := r.store.GetUsage(id, now.Add(-time.Duration(longest)*time.Second-time.Minute))
+		rows, err := r.store.GetUsage(id, now.Add(-time.Duration(longest)*time.Millisecond-time.Minute))
 		if err != nil {
-			r.logf("error loading the sending counts of SMTP server %s, starting from 0: %v", id, err)
+			r.logf("error loading the sending counts of %s, starting from 0: %v", id, err)
 		}
 
 		// A minute's count is placed at the end of its minute so that it leaves
 		// the window no earlier than it should, but never in the future.
-		nowSec := now.Unix()
+		nowMs := now.UnixMilli()
 		for _, u := range rows {
 			if u.Count < 1 {
 				continue
 			}
-			sec := min(u.Minute.Unix()+59, nowSec)
-			if n := len(s.buckets); n > 0 && s.buckets[n-1].sec >= sec {
+			at := min(u.Minute.UnixMilli()+time.Minute.Milliseconds()-1, nowMs)
+			if n := len(s.buckets); n > 0 && s.buckets[n-1].last >= at {
 				s.buckets[n-1].n += u.Count
 			} else {
-				s.buckets = append(s.buckets, bucket{sec: sec, n: u.Count})
+				s.buckets = append(s.buckets, bucket{first: at, last: at, n: u.Count})
 			}
 		}
 	}
@@ -287,7 +300,7 @@ func (r *Registry) Register(id string, cfg Config) error {
 // month old, from the store.
 func (r *Registry) Prune() {
 	r.mu.Lock()
-	longest := int64(keepAtLeast / time.Second)
+	longest := keepAtLeast.Milliseconds()
 	for _, s := range r.servers {
 		if !s.persist {
 			continue
@@ -303,8 +316,8 @@ func (r *Registry) Prune() {
 	if r.store == nil {
 		return
 	}
-	if err := r.store.PruneUsage(now.Add(-time.Duration(longest)*time.Second - time.Minute)); err != nil {
-		r.logf("error deleting old SMTP sending counts: %v", err)
+	if err := r.store.PruneUsage(now.Add(-time.Duration(longest)*time.Millisecond - time.Minute)); err != nil {
+		r.logf("error deleting old sending counts: %v", err)
 	}
 }
 
@@ -335,7 +348,7 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold, giv
 	defer r.mu.Unlock()
 
 	now := r.now()
-	nowSec := now.Unix()
+	nowMs := now.UnixMilli()
 
 	var (
 		best *server
@@ -346,13 +359,13 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold, giv
 		if !ok || skip[id] {
 			continue
 		}
-		s.advance(nowSec)
+		s.advance(nowMs)
 
 		which := allWindows
 		if hold {
 			which = longWindows
 		}
-		w, never := s.waitFor(kind, nowSec, which)
+		w, never := s.waitFor(kind, nowMs, which)
 		if never {
 			continue
 		}
@@ -381,10 +394,10 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold, giv
 		best.held++
 		return &Hold{server: best.id, held: true}, 0
 	}
-	return &Hold{server: best.id, sec: best.add(nowSec, 1)}, 0
+	return &Hold{server: best.id, at: best.add(nowMs, 1)}, 0
 }
 
-// Start counts a message held by HoldFor at the second it is about to be sent,
+// Start counts a message held by HoldFor when it is about to be sent,
 // if the server's limits shorter than a minute have room; if not, it returns how
 // long until they do. With giveWay, it also waits while a system message that
 // may use the server waits for room. ok is false with no wait if the server is
@@ -400,9 +413,9 @@ func (r *Registry) Start(h *Hold, kind Kind, giveWay bool) (ok bool, wait time.D
 	if !found {
 		return false, 0
 	}
-	nowSec := r.now().Unix()
-	s.advance(nowSec)
-	if w, _ := s.waitFor(kind, nowSec, shortWindows); w > 0 {
+	nowMs := r.now().UnixMilli()
+	s.advance(nowMs)
+	if w, _ := s.waitFor(kind, nowMs, shortWindows); w > 0 {
 		return false, w
 	}
 	if giveWay && s.systemWaiting > 0 && s.hasShort() {
@@ -410,7 +423,7 @@ func (r *Registry) Start(h *Hold, kind Kind, giveWay bool) (ok bool, wait time.D
 	}
 	s.held = max(s.held-1, 0)
 	h.held = false
-	h.sec = s.add(nowSec, 1)
+	h.at = s.add(nowMs, 1)
 	return true, 0
 }
 
@@ -439,7 +452,7 @@ func (r *Registry) Release(h *Hold) {
 		if h.held {
 			s.held = max(s.held-1, 0)
 		} else {
-			s.remove(h.sec)
+			s.remove(h.at)
 		}
 	}
 }
@@ -461,7 +474,7 @@ func (r *Registry) Sent(h *Hold) {
 	if h.held {
 		s.held = max(s.held-1, 0)
 		h.held = false
-		h.sec = s.add(now.Unix(), 1)
+		h.at = s.add(now.UnixMilli(), 1)
 	}
 	// Saved even without a limit of a minute or longer, for one added later.
 	if r.store != nil {
@@ -521,7 +534,7 @@ func (r *Registry) Flush() {
 
 	for k, n := range pending {
 		if err := r.store.AddUsage(k.server, time.Unix(k.minute, 0), n); err != nil {
-			r.logf("error saving the sending count of SMTP server %s: %v", k.server, err)
+			r.logf("error saving the sending count of %s: %v", k.server, err)
 			// Tried again at the next flush. If the write did go through, the count
 			// is written twice: limits err on the strict side.
 			r.mu.Lock()
@@ -553,7 +566,7 @@ func (r *Registry) Usage(id string) []WindowUsage {
 	if !ok {
 		return nil
 	}
-	s.advance(r.now().Unix())
+	s.advance(r.now().UnixMilli())
 
 	out := make([]WindowUsage, 0, len(s.windows))
 	for _, w := range s.windows {
@@ -592,7 +605,7 @@ func (s *server) hasShort() bool {
 // long reports whether a window is a minute or longer: held campaign messages
 // count in it, and so does the reserve.
 func (w *window) long() bool {
-	return w.dur >= int64(persistFrom/time.Second)
+	return w.dur >= persistFrom.Milliseconds()
 }
 
 // allowed is how many messages of a kind a window lets through.
@@ -605,9 +618,9 @@ func (s *server) allowed(w *window, kind Kind) int {
 
 // waitFor returns how long until the server may send a message of the kind: 0 if
 // it may now. never is true if it never may (its reserve takes the whole limit).
-func (s *server) waitFor(kind Kind, nowSec int64, which windows) (wait time.Duration, never bool) {
+func (s *server) waitFor(kind Kind, nowMs int64, which windows) (wait time.Duration, never bool) {
 	var (
-		secs    int64
+		ms      int64
 		blocked bool
 	)
 	for _, w := range s.windows {
@@ -631,6 +644,7 @@ func (s *server) waitFor(kind Kind, nowSec int64, which windows) (wait time.Dura
 		// Held messages are sent soon: look again in a second.
 		need, i := count-allowed+1, w.head
 		if i >= len(s.buckets) {
+			ms = max(ms, 1000)
 			continue
 		}
 		for ; i < len(s.buckets)-1; i++ {
@@ -639,19 +653,19 @@ func (s *server) waitFor(kind Kind, nowSec int64, which windows) (wait time.Dura
 				break
 			}
 		}
-		secs = max(secs, s.buckets[i].sec+w.dur-nowSec)
+		ms = max(ms, s.buckets[i].last+w.dur-nowMs)
 	}
 	if !blocked {
 		return 0, false
 	}
-	return time.Duration(max(secs, 1)) * time.Second, false
+	return time.Duration(max(ms, minWait)) * time.Millisecond, false
 }
 
 // advance drops the messages that have left each window.
-func (s *server) advance(nowSec int64) {
+func (s *server) advance(nowMs int64) {
 	minHead := len(s.buckets)
 	for _, w := range s.windows {
-		for w.head < len(s.buckets) && s.buckets[w.head].sec <= nowSec-w.dur {
+		for w.head < len(s.buckets) && s.buckets[w.head].last <= nowMs-w.dur {
 			w.count -= s.buckets[w.head].n
 			w.head++
 		}
@@ -667,32 +681,35 @@ func (s *server) advance(nowSec int64) {
 	}
 }
 
-// add counts n messages at a second, and returns the second of the bucket they
-// went into (a later one if the clock went back).
-func (s *server) add(sec int64, n int) int64 {
+// add counts n messages at a millisecond, and returns the first millisecond of
+// the bucket they went into (the last bucket if the clock went back).
+func (s *server) add(ms int64, n int) int64 {
 	if len(s.windows) == 0 {
-		return sec
+		return ms
 	}
-	if l := len(s.buckets); l > 0 && s.buckets[l-1].sec >= sec {
-		s.buckets[l-1].n += n
-		sec = s.buckets[l-1].sec
+	if l := len(s.buckets); l > 0 && ms < s.buckets[l-1].first+s.span {
+		b := &s.buckets[l-1]
+		b.n += n
+		b.last = max(b.last, ms)
+		ms = b.first
 	} else {
-		s.buckets = append(s.buckets, bucket{sec: sec, n: n})
+		s.buckets = append(s.buckets, bucket{first: ms, last: ms, n: n})
 	}
 	for _, w := range s.windows {
 		w.count += n
 	}
-	return sec
+	return ms
 }
 
-// remove takes one message off the count at a second.
-func (s *server) remove(sec int64) {
+// remove takes one message off the count of the bucket that starts at a
+// millisecond.
+func (s *server) remove(at int64) {
 	for i := len(s.buckets) - 1; i >= 0; i-- {
 		b := &s.buckets[i]
-		if b.sec > sec {
+		if b.first > at {
 			continue
 		}
-		if b.sec == sec && b.n > 0 {
+		if b.first == at && b.n > 0 {
 			b.n--
 			for _, w := range s.windows {
 				if i >= w.head {

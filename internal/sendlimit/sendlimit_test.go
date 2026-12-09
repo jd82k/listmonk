@@ -26,7 +26,7 @@ func (m *memStore) GetUsage(server string, since time.Time) ([]Usage, error) {
 	var out []Usage
 	for min, n := range m.rows[server] {
 		if !min.Before(since) {
-			out = append(out, Usage{Server: server, Minute: min, Count: n})
+			out = append(out, Usage{Channel: server, Minute: min, Count: n})
 		}
 	}
 	// Ordered by minute, as the query does.
@@ -139,6 +139,53 @@ func TestPerSecondLimit(t *testing.T) {
 	send(t, r, System, "a")
 }
 
+// No span of a limit's length has more than its count, even across the turn of
+// a second.
+func TestNoBurstAcrossSeconds(t *testing.T) {
+	c := newClock()
+	c.add(900 * time.Millisecond)
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(10, "1s"), lim(1000, "24h")}}})
+
+	// Ten sent over 50ms at the end of a second.
+	for range 10 {
+		send(t, r, System, "a")
+		c.add(5 * time.Millisecond)
+	}
+
+	// At the start of the next second the window still holds them.
+	c.add(100 * time.Millisecond)
+	if h, wait := r.Pick(ids("a"), System, nil); h != nil {
+		t.Fatal("sent more than 10 within a second")
+	} else if wait != 895*time.Millisecond {
+		// It is 1050ms; the last of the ten was sent at 945ms and leaves the window at 1945ms.
+		t.Fatalf("wait %v, want 895ms", wait)
+	}
+	c.add(894 * time.Millisecond)
+	if h, _ := r.Pick(ids("a"), System, nil); h != nil {
+		t.Fatal("sent before the last of the ten left the window")
+	}
+	c.add(time.Millisecond)
+	send(t, r, System, "a")
+}
+
+// Spread-out sends lose at most a tenth of a second-long limit to bucketing.
+func TestSpreadSendsKeepTheRate(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(10, "1s")}}})
+	sent := 0
+	for range 10_000 {
+		if h, _ := r.Pick(ids("a"), System, nil); h != nil {
+			r.Sent(h)
+			sent++
+		}
+		c.add(time.Millisecond)
+	}
+	// 10 seconds: at most 100, and at least 90.
+	if sent > 100 || sent < 90 {
+		t.Fatalf("sent %d in 10s, want 90 to 100", sent)
+	}
+}
+
 func TestPriorityThenRoundRobin(t *testing.T) {
 	c := newClock()
 	r := newReg(t, nil, c, map[string]Config{
@@ -242,8 +289,9 @@ func TestCountsSurviveRestart(t *testing.T) {
 	r = newReg(t, st, c, cfg)
 	if h, wait := r.Pick(ids("a"), Campaign, nil); h != nil {
 		t.Fatal("the counts were lost on restart")
-	} else if want := 24*time.Hour - time.Hour - 2*time.Minute + 59*time.Second; wait != want {
-		// The first send's minute is counted at its end: it leaves 59s later than it was sent.
+	} else if want := 24*time.Hour - time.Hour - 2*time.Minute + time.Minute - time.Millisecond; wait != want {
+		// The first send's minute is counted at its last millisecond: it leaves
+		// that much later than it was sent.
 		t.Fatalf("wait %v, want %v", wait, want)
 	}
 	if u := r.Usage("a"); len(u) != 2 || u[0].Used != 3 || u[1].Used != 0 {

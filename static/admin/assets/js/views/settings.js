@@ -40,6 +40,16 @@ function newUUID() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+// normalizeSending readies a channel's sending settings for saving. Limit rows
+// left empty are dropped; half-filled ones are refused by the server.
+function normalizeSending(ch) {
+  ch.limits = (ch.limits || [])
+    .map((l) => ({ count: Number(l.count) || 0, duration: String(l.duration ?? '').trim() }))
+    .filter((l) => l.count !== 0 || l.duration !== '');
+  ch.priority = Number(ch.priority) || 0;
+  ch.reserve = ch.limits.length ? (Number(ch.reserve) || 0) : 0;
+}
+
 function isDummy(pwd) {
   return !pwd || (pwd.match(/•/g) || []).length === pwd.length;
 }
@@ -88,6 +98,9 @@ function component(settings, userRoles, listRoles) {
       m.open = !!openState.messengers?.[i];
       m.uuid ||= newUUID();
       m.from_addresses ||= [];
+      m.priority ??= 1;
+      m.limits ||= [];
+      m.reserve ??= 0;
     });
 
     // Sending groups, of the channels' UUIDs.
@@ -127,7 +140,7 @@ function component(settings, userRoles, listRoles) {
     listRoles,
 
     smtpTestItem: null,
-    smtpUsage: {},
+    channelUsage: {},
     testEmail: '',
     errMsg: '',
 
@@ -135,7 +148,7 @@ function component(settings, userRoles, listRoles) {
 
     init() {
       this.$nextTick(() => this.buildSearchIndex());
-      this.loadSMTPUsage();
+      this.loadUsage();
       this.$watch("form['security.oidc'].enabled", (enabled) => {
         if (enabled && !this.form['security.oidc'].redirect_url) {
           this.form['security.oidc'].redirect_url = `${this.form['app.root_url'].replace(/\/+$/, '')}/auth/oidc`;
@@ -375,17 +388,17 @@ function component(settings, userRoles, listRoles) {
     },
 
     // How much of each saved sending limit the servers have used.
-    async loadSMTPUsage() {
+    async loadUsage() {
       try {
-        this.smtpUsage = await api('settings.smtpUsage', '/settings/smtp/usage') || {};
+        this.channelUsage = await api('settings.sendingUsage', '/settings/sending/usage') || {};
       } catch (e) {
-        this.smtpUsage = {};
+        this.channelUsage = {};
       }
     },
 
     // "87 used" for a server's limit, if it is saved as shown.
-    smtpUsageText(item, j) {
-      const used = this.smtpUsage[item.uuid]?.[j];
+    usageText(item, j) {
+      const used = this.channelUsage[item.uuid]?.[j];
       const l = item.limits[j];
       if (!used || !l || used.count !== l.count || used.duration !== l.duration) {
         return '';
@@ -438,7 +451,8 @@ function component(settings, userRoles, listRoles) {
     addMessenger() {
       this.form.messengers.push({
         uuid: newUUID(), enabled: true, root_url: '', name: '', username: '', password: '',
-        max_conns: 25, max_msg_retries: 2, timeout: '5s', from_addresses: [], open: true,
+        max_conns: 25, max_msg_retries: 2, timeout: '5s', from_addresses: [],
+        priority: 1, limits: [], reserve: 0, open: true,
       });
       this.$nextTick(() => {
         const items = document.querySelectorAll('.messengers input[placeholder="mymessenger"]');
@@ -492,12 +506,7 @@ function component(settings, userRoles, listRoles) {
         form.smtp[i].email_headers = (form.smtp[i].strEmailHeaders && form.smtp[i].strEmailHeaders !== '[]')
           ? JSON.parse(form.smtp[i].strEmailHeaders) : [];
 
-        // Rows left empty are dropped; half-filled ones are refused by the server.
-        form.smtp[i].limits = (form.smtp[i].limits || [])
-          .map((l) => ({ count: Number(l.count) || 0, duration: String(l.duration ?? '').trim() }))
-          .filter((l) => l.count !== 0 || l.duration !== '');
-        form.smtp[i].priority = Number(form.smtp[i].priority) || 0;
-        form.smtp[i].reserve = form.smtp[i].limits.length ? (Number(form.smtp[i].reserve) || 0) : 0;
+        normalizeSending(form.smtp[i]);
       }
 
       // Bounce mailboxes.
@@ -530,6 +539,7 @@ function component(settings, userRoles, listRoles) {
       });
 
       for (let i = 0; i < form.messengers.length; i += 1) {
+        normalizeSending(form.messengers[i]);
         if (isDummy(form.messengers[i].password)) {
           form.messengers[i].password = '';
         } else if (hasDummy(form.messengers[i].password)) {

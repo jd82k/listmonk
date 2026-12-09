@@ -238,12 +238,8 @@ INSERT INTO settings (key, value) VALUES
     ('app.from_email', '["listmonk <noreply@listmonk.yoursite.com>"]'),
     ('app.logo_url', '""'),
     ('app.concurrency', '10'),
-    ('app.message_rate', '10'),
     ('app.batch_size', '1000'),
     ('app.max_send_errors', '1000'),
-    ('app.message_sliding_window', 'false'),
-    ('app.message_sliding_window_duration', '"1h"'),
-    ('app.message_sliding_window_rate', '10000'),
     ('app.cache_slow_queries', 'false'),
     ('app.cache_slow_queries_interval', '"0 3 * * *"'),
     ('app.enable_public_archive', 'true'),
@@ -363,15 +359,15 @@ CREATE TABLE sessions (
 );
 DROP INDEX IF EXISTS idx_sessions; CREATE INDEX idx_sessions ON sessions (id, created_at);
 
--- messages each SMTP server sent per minute, for its sending limits
-DROP TABLE IF EXISTS smtp_usage CASCADE;
-CREATE TABLE smtp_usage (
-    server     TEXT NOT NULL,
+-- messages each SMTP server and messenger (by UUID) sent per minute, for its sending limits
+DROP TABLE IF EXISTS channel_usage CASCADE;
+CREATE TABLE channel_usage (
+    channel    TEXT NOT NULL,
     minute     TIMESTAMP WITH TIME ZONE NOT NULL,
     count      INT NOT NULL DEFAULT 0,
-    PRIMARY KEY (server, minute)
+    PRIMARY KEY (channel, minute)
 );
-DROP INDEX IF EXISTS idx_smtp_usage_minute; CREATE INDEX idx_smtp_usage_minute ON smtp_usage(minute);
+DROP INDEX IF EXISTS idx_channel_usage_minute; CREATE INDEX idx_channel_usage_minute ON channel_usage(minute);
 
 -- materialized views
 

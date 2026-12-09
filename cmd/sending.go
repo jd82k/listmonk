@@ -53,7 +53,7 @@ func channelID(uuid, name string) string {
 // and each channel, and the sending counts their channels share.
 func initSending(ko *koanf.Koanf) *sending {
 	s := &sending{
-		limits: sendlimit.New(smtpUsageStore{q: queries}, lo),
+		limits: sendlimit.New(channelUsageStore{q: queries}, lo),
 		types:  map[string]string{},
 		uuids:  map[string]string{},
 	}
@@ -123,6 +123,10 @@ func initSending(ko *koanf.Koanf) *sending {
 		if err != nil {
 			lo.Fatalf("error initializing Postback messenger %s: %v", o.Name, err)
 		}
+		var limits []sendlimit.Limit
+		if err := item.UnmarshalWithConf("limits", &limits, koanf.UnmarshalConf{Tag: "json"}); err != nil {
+			lo.Fatalf("error reading the sending limits of messenger %s: %v", o.Name, err)
+		}
 		uuid := item.String("uuid")
 		add(uuid, &route.Channel{
 			ID:            channelID(uuid, o.Name),
@@ -130,7 +134,7 @@ func initSending(ko *koanf.Koanf) *sending {
 			Type:          route.TypeMessenger,
 			FromAddresses: item.Strings("from_addresses"),
 			Sender:        p,
-		}, sendlimit.Config{})
+		}, sendlimit.Config{Limits: limits, Reserve: item.Int("reserve"), Priority: item.Int("priority")})
 		lo.Printf("initialized Postback messenger: %s", o.Name)
 	}
 

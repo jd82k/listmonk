@@ -121,11 +121,6 @@ func (p *pipe) NextSubscribers() (bool, error) {
 	}
 	p.pendingMut.Unlock()
 
-	// Is there a sliding window limit configured?
-	hasSliding := p.m.cfg.SlidingWindow &&
-		p.m.cfg.SlidingWindowRate > 0 &&
-		p.m.cfg.SlidingWindowDuration.Seconds() > 1
-
 	// Push messages.
 	for _, s := range subs {
 		if p.stopped.Load() {
@@ -151,32 +146,6 @@ func (p *pipe) NextSubscribers() (bool, error) {
 		// Push the message to the queue while blocking and waiting until
 		// the queue is drained.
 		p.m.campMsgQ <- msg
-
-		// Check if the sliding window is active.
-		if hasSliding {
-			diff := time.Since(p.m.slidingStart)
-
-			// Window has expired. Reset the clock.
-			if diff >= p.m.cfg.SlidingWindowDuration {
-				p.m.slidingStart = time.Now()
-				p.m.slidingCount = 0
-			}
-
-			// Have the messages exceeded the limit?
-			p.m.slidingCount++
-			if p.m.slidingCount >= p.m.cfg.SlidingWindowRate {
-				wait := p.m.cfg.SlidingWindowDuration - diff
-
-				p.m.log.Printf("messages exceeded (%d) for the window (%v since %s). Sleeping for %s.",
-					p.m.slidingCount,
-					p.m.cfg.SlidingWindowDuration,
-					p.m.slidingStart.Format(time.RFC822Z),
-					wait.Round(time.Second)*1)
-
-				p.m.slidingCount = 0
-				time.Sleep(wait)
-			}
-		}
 	}
 
 	return true, nil
@@ -206,7 +175,7 @@ func (p *pipe) holdSlot(msg *CampaignMessage) bool {
 		// Log once at the start of a wait, and then at most every hour.
 		if time.Since(logged) > time.Hour {
 			logged = time.Now()
-			p.m.log.Printf("campaign (%s): every SMTP server is at its sending limits. waiting until %s (%s)",
+			p.m.log.Printf("campaign (%s): every channel it may go through is at its sending limits. waiting until %s (%s)",
 				p.camp.Name, until.Format(time.RFC822Z), wait.Round(time.Second))
 		}
 

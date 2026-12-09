@@ -694,27 +694,23 @@ func initCampaignManager(msgrs []manager.Messenger, q *models.Queries, u *UrlCon
 	}
 
 	mgr := manager.New(manager.Config{
-		BatchSize:             ko.Int("app.batch_size"),
-		Concurrency:           ko.Int("app.concurrency"),
-		MessageRate:           ko.Int("app.message_rate"),
-		MaxSendErrors:         ko.Int("app.max_send_errors"),
-		FromEmail:             getDefaultFromEmail(ko),
-		IndividualTracking:    ko.Bool("privacy.individual_tracking"),
-		DisableTracking:       ko.Bool("privacy.disable_tracking"),
-		UnsubURL:              u.UnsubURL,
-		ManageURL:             u.ManageURL,
-		OptinURL:              u.OptinURL,
-		LinkTrackURL:          u.LinkTrackURL,
-		ViewTrackURL:          u.ViewTrackURL,
-		MessageURL:            u.MessageURL,
-		ArchiveURL:            u.ArchiveURL,
-		RootURL:               u.RootURL,
-		UnsubHeader:           ko.Bool("privacy.unsubscribe_header"),
-		SlidingWindow:         ko.Bool("app.message_sliding_window"),
-		SlidingWindowDuration: ko.Duration("app.message_sliding_window_duration"),
-		SlidingWindowRate:     ko.Int("app.message_sliding_window_rate"),
-		ScanInterval:          time.Second * 5,
-		ScanCampaigns:         !ko.Bool("passive"),
+		BatchSize:          ko.Int("app.batch_size"),
+		Concurrency:        ko.Int("app.concurrency"),
+		MaxSendErrors:      ko.Int("app.max_send_errors"),
+		FromEmail:          getDefaultFromEmail(ko),
+		IndividualTracking: ko.Bool("privacy.individual_tracking"),
+		DisableTracking:    ko.Bool("privacy.disable_tracking"),
+		UnsubURL:           u.UnsubURL,
+		ManageURL:          u.ManageURL,
+		OptinURL:           u.OptinURL,
+		LinkTrackURL:       u.LinkTrackURL,
+		ViewTrackURL:       u.ViewTrackURL,
+		MessageURL:         u.MessageURL,
+		ArchiveURL:         u.ArchiveURL,
+		RootURL:            u.RootURL,
+		UnsubHeader:        ko.Bool("privacy.unsubscribe_header"),
+		ScanInterval:       time.Second * 5,
+		ScanCampaigns:      !ko.Bool("passive"),
 	}, newManagerStore(q, co, md), i, u.Signer, lo)
 
 	// Attach all messengers to the campaign manager.
@@ -765,24 +761,25 @@ func initImporter(q *models.Queries, db *sqlx.DB, core *core.Core, i *i18n.I18n,
 		}, db.DB, i)
 }
 
-// smtpUsageStore keeps the SMTP servers' per-minute sending counts in the DB.
-type smtpUsageStore struct {
+// channelUsageStore keeps the per-minute sending counts of SMTP servers and
+// messengers in the DB.
+type channelUsageStore struct {
 	q *models.Queries
 }
 
-func (s smtpUsageStore) GetUsage(server string, since time.Time) ([]sendlimit.Usage, error) {
+func (s channelUsageStore) GetUsage(server string, since time.Time) ([]sendlimit.Usage, error) {
 	var out []sendlimit.Usage
-	err := s.q.GetSMTPUsage.Select(&out, server, since)
+	err := s.q.GetChannelUsage.Select(&out, server, since)
 	return out, err
 }
 
-func (s smtpUsageStore) AddUsage(server string, minute time.Time, count int) error {
-	_, err := s.q.AddSMTPUsage.Exec(server, minute, count)
+func (s channelUsageStore) AddUsage(server string, minute time.Time, count int) error {
+	_, err := s.q.AddChannelUsage.Exec(server, minute, count)
 	return err
 }
 
-func (s smtpUsageStore) PruneUsage(before time.Time) error {
-	_, err := s.q.PruneSMTPUsage.Exec(before)
+func (s channelUsageStore) PruneUsage(before time.Time) error {
+	_, err := s.q.PruneChannelUsage.Exec(before)
 	return err
 }
 
