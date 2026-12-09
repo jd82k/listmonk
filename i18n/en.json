@@ -500,7 +500,7 @@
     "settings.bounces.folderHelp": "The IMAP folder to scan. INBOX if empty.",
     "settings.bounces.forwardemailKey": "Forward Email Key",
     "settings.bounces.lettermintKey": "Lettermint Webhook Secret",
-    "settings.bounces.mailboxHelp": "Scan a POP or IMAP mailbox for bounce messages sent back for this channel.",
+    "settings.bounces.mailboxHelp": "Scan a POP or IMAP mailbox for bounce messages sent back for this channel. Only bounces of listmonk's own messages are taken and deleted: other mail in the mailbox is left as it is. For a mailbox people also read, use IMAP.",
     "settings.bounces.mailgunKey": "Mailgun HTTP webhook signing key",
     "settings.bounces.mailgunKeyHelp": "In Mailgun, under Settings → API Security.",
     "settings.bounces.offNote": "Bounce processing is off in Settings → Bounces: nothing is recorded until it is on.",
