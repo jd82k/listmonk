@@ -65,6 +65,8 @@ A notification that fails its signature check gets `400` and a log line that nam
 | Lettermint webhook                     | Webhook secret                                | [More info](https://lettermint.co/knowledge-base/guides/send-newsletter-with-listmonk)                                |
 | Resend webhook                         | Signing secret (`whsec_...`)                  | See below                                                                                                             |
 | Mailgun webhook                        | HTTP webhook signing key                      | See below                                                                                                             |
+| Mailjet event webhook                  | Basic auth username and password              | See below                                                                                                             |
+| Mailtrap webhook                       | Signing secret                                | See below                                                                                                             |
 
 ## Amazon Simple Email Service (SES)
 
@@ -142,6 +144,25 @@ A `Permanent` bounce is recorded as hard, a `Transient` or `Undetermined` one as
 3. In Mailgun's webhooks for the sending domain, add the Bounce webhook URL for the webhook types `permanent_fail`, `temporary_fail` and `complained` (Permanent Failure, Temporary Failure and Spam Complaints).
 
 A permanent failure is recorded as hard, a temporary one as soft, and a spam complaint as a complaint. Notifications signed more than 5 minutes earlier are refused.
+
+## Mailjet
+
+Mailjet replaces the Return-Path of the e-mails it sends with its own, so bounces never reach a mailbox that listmonk could read. It reports them to a webhook instead. Mailjet does not sign its notifications: the webhook URL carries basic auth credentials.
+
+1. In listmonk, turn on `Enable bounce processing` and `Enable bounce webhooks` in Settings -> Bounces. In the Mailjet server's Bounces section in Settings -> SMTP, turn it on, choose the provider `Mailjet`, make up a username and a long random password and enter them, save, and copy its Bounce webhook URL.
+2. In Mailjet's event notification (webhook) settings, set the URL of the events `Bounce` and `Spam` to the Bounce webhook URL with the credentials in it: `https://username:password@listmonk.example.com/webhooks/channel/...`. A password with characters other than letters and digits must be percent-encoded in the URL.
+
+A bounce that Mailjet marks `hard_bounce` is recorded as hard, any other as soft, and a spam complaint as a complaint. Blocked messages (ones that Mailjet did not send, often to an address that bounced before) are ignored. Grouped events (one request with several events) are taken too.
+
+## Mailtrap
+
+Mailtrap replaces the Return-Path of the e-mails it sends with its own, so bounces never reach a mailbox that listmonk could read. It reports them to a webhook instead.
+
+1. In listmonk, turn on `Enable bounce processing` and `Enable bounce webhooks` in Settings -> Bounces. In the Mailtrap server's Bounces section in Settings -> SMTP, turn it on, choose the provider `Mailtrap`, save, and copy its Bounce webhook URL.
+2. In Mailtrap's webhook settings, create a webhook with that URL for the sending stream you use (Bulk or Transactional) and the events `Bounce`, `Soft Bounce` and `Spam`. Either payload format (JSON or JSON Lines) works.
+3. Copy the webhook's signing secret into "Mailtrap webhook signing secret" in the server's Bounces section, and save.
+
+A bounce is recorded as hard, a soft bounce as soft, and a spam complaint as a complaint. Rejected messages (to addresses already on Mailtrap's suppression list) are ignored.
 
 ## Exporting bounces
 

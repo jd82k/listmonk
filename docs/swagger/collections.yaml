@@ -2324,16 +2324,16 @@ components:
           properties:
             provider:
               type: string
-              enum: ["", resend, sendgrid, postmark, forwardemail, lettermint, mailgun, ses, azure]
+              enum: ["", resend, sendgrid, postmark, forwardemail, lettermint, mailgun, mailjet, mailtrap, ses, azure]
             key:
               type: string
-              description: Signing key (Resend, SendGrid, Forward Email, Lettermint, Mailgun).
+              description: Signing key (Resend, SendGrid, Forward Email, Lettermint, Mailgun, Mailtrap).
             username:
               type: string
-              description: Postmark basic auth username.
+              description: Postmark or Mailjet basic auth username.
             password:
               type: string
-              description: Postmark basic auth password.
+              description: Postmark or Mailjet basic auth password.
             shared_secret:
               type: string
               description: Azure shared secret.
