@@ -310,6 +310,7 @@ func TestHeldMovesToAFreeServer(t *testing.T) {
 	as, bs := a.server("a"), b.server("b")
 	as.Limits = []sendlimit.Limit{{Count: 1, Duration: "1s"}}
 	as.Priority, bs.Priority = 1, 2
+	bs.MaxConns = 3 // two at once: a pool of one makes the second wait
 	e := newEmailer(t, as, bs)
 
 	var holds []any
@@ -331,8 +332,9 @@ func TestHeldMovesToAFreeServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if a.got.Load() != 1 || b.got.Load() != 2 {
-		t.Fatalf("a got %d, b %d; want 1 and 2", a.got.Load(), b.got.Load())
+	// a sends a second one if the clock turns a second meanwhile.
+	if a.got.Load()+b.got.Load() != 3 || b.got.Load() < 1 {
+		t.Fatalf("a got %d, b %d; want b to send", a.got.Load(), b.got.Load())
 	}
 	if took := time.Since(start); took >= time.Second {
 		t.Fatalf("took %v: waited instead of using b", took)
