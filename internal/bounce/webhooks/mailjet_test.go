@@ -45,6 +45,14 @@ func TestMailjet(t *testing.T) {
 		t.Fatalf("blocked: %v %+v", err, bs)
 	}
 
+	// An event with no email, as Mailjet's "Send test" sends: nothing to record,
+	// and no error, or Mailjet retries it for a day.
+	for _, b := range []string{`{"event":"bounce","email":"","time":0}`, `{"event":"spam"}`} {
+		if bs, err := mailjetPost(m, "mj", "secret", b); err != nil || len(bs) != 0 {
+			t.Fatalf("no email %s: %v %+v", b, err, bs)
+		}
+	}
+
 	// Grouped events: an array, with the events that are not bounces left out.
 	group := `[` + hard + `,{"event":"open","email":"b@example.com"},` + spam + `]`
 	if bs, err := mailjetPost(m, "mj", "secret", group); err != nil || len(bs) != 2 || bs[0].Type != models.BounceTypeHard ||

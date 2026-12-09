@@ -103,7 +103,8 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, erro
 
 		email := strings.ToLower(strings.TrimSpace(e.Email))
 		if email == "" {
-			return nil, fmt.Errorf("no email in Mailtrap notification")
+			// Nothing to record, and a retry would not change that.
+			continue
 		}
 
 		t := time.Now()
