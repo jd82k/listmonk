@@ -174,7 +174,20 @@ func TestSettingsValidation(t *testing.T) {
 	f(func(s *models.Settings) { s.SendingSystem = "" }, "sending.system")
 	f(func(s *models.Settings) { s.SendingCampaigns = "0b3c8a52-5e0d-4b47-9a59-2a8e3f8e1cff" }, "sending.campaigns")
 	// A single channel, of either kind, can be chosen in place of a group.
-	f(func(s *models.Settings) { s.SendingTransactional = s.SMTP[1].UUID }, "")
+	f(func(s *models.Settings) { s.SMTP[1].Enabled = true; s.SendingTransactional = s.SMTP[1].UUID }, "")
+	// Each choice must lead to an enabled channel.
+	f(func(s *models.Settings) { s.SendingTransactional = s.SMTP[1].UUID }, "sending.transactional")
+	f(func(s *models.Settings) { s.SMTP[0].Enabled = false }, "sending.system")
+	f(func(s *models.Settings) {
+		s.SendingGroups[0].Members = []string{s.SMTP[1].UUID}
+	}, "sending.system")
+	f(func(s *models.Settings) {
+		s.SendingGroups[0].Members = nil
+	}, "sending.system")
+	// A group with one enabled member is enough.
+	f(func(s *models.Settings) {
+		s.SendingGroups[0].Members = []string{s.SMTP[1].UUID, s.SMTP[0].UUID}
+	}, "")
 	f(func(s *models.Settings) { v := s.BounceActions["hard"]; v.Count = 0; s.BounceActions["hard"] = v }, "bounce.actions.hard.count")
 	f(func(s *models.Settings) { delete(s.BounceActions, "soft") }, "bounce.actions.soft")
 	f(func(s *models.Settings) {

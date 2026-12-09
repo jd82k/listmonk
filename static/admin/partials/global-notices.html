@@ -3,8 +3,17 @@
 	{{- $hasUpdate := false }}
 	{{- with .ConfigJS.Update }}{{ if or .Update.IsNew .Messages }}{{ $hasUpdate = true }}{{ end }}{{ end }}
 
-	{{- if or .ConfigJS.NeedsRestart .ConfigJS.HasLegacyUser $hasUpdate }}
+	{{- if or .ConfigJS.SystemBroken .ConfigJS.NeedsRestart .ConfigJS.HasLegacyUser $hasUpdate }}
 		<div class="global-notices vstack gap-4 mb-8">
+			{{- if .ConfigJS.SystemBroken }}
+				<div role="alert" data-variant="danger" class="hstack justify-between">
+					<span>{{ Icon "alert-triangle" }} {{ .L.T "settings.sending.systemBroken" }}</span>
+					{{- if .Data.Can "settings:manage" }}
+						<a href="{{ URI "/admin/settings" }}#tab=sending" class="button small" data-variant="secondary">{{ .L.T "settings.sending.title" }}</a>
+					{{- end }}
+				</div>
+			{{- end }}
+
 			{{- if .ConfigJS.NeedsRestart }}
 				<div role="alert" class="hstack justify-between">
 					<span>{{ .L.T "settings.needsRestart" }}</span>
