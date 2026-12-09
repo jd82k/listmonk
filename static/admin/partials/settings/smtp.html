@@ -172,11 +172,11 @@
 							<input maxlength="100" placeholder="primary" pattern="[a-z0-9\-]+" required x-model="item.name" />
 							<small data-hint>{{ .L.T "settings.mailserver.nameHelp" }}</small>
 						</label>
-						<label data-field>
-							{{ .L.T "settings.smtp.fromAddresses" }}
-							<ot-taginput x-model="item.from_addresses"><input placeholder="user@example.com, anothersite.com" /></ot-taginput>
+						<div data-field>
+							<label :for="`smtp-from-${n}`">{{ .L.T "settings.smtp.fromAddresses" }}</label>
+							<ot-taginput x-model="item.from_addresses"><input :id="`smtp-from-${n}`" placeholder="user@example.com, anothersite.com" /></ot-taginput>
 							<small data-hint>{{ .L.T "settings.smtp.fromAddressesHelp" }}</small>
-						</label>
+						</div>
 					</fieldset>
 
 					{{ template "settings-channel-sending" . }}

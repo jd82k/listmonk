@@ -44,10 +44,10 @@
 					<ot-dropdown>
 						<button type="button" class="outline external campaign-test-btn dot-indicator" :class="{ 'is-active': form.testEmails.length > 0 }" popovertarget="campaign-test" :disabled="isNew">{{ Icon "mail" }} {{ .L.T "campaigns.sendTest" }}</button>
 						<div popover id="campaign-test" class="campaign-test">
-							<label data-field>
-								<ot-taginput x-model="form.testEmails"><input type="email" placeholder="{{ .L.T "globals.fields.emails" }}" :disabled="isNew" @blur="$el.value !== '' && $el.closest('ot-taginput').add($el.value)" autofocus /></ot-taginput>
+							<div data-field>
+								<ot-taginput x-model="form.testEmails"><input type="email" aria-label="{{ .L.T "globals.fields.emails" }}" placeholder="{{ .L.T "globals.fields.emails" }}" :disabled="isNew" @blur="$el.value !== '' && $el.closest('ot-taginput').add($el.value)" autofocus /></ot-taginput>
 								<small data-hint>{{ .L.T "campaigns.sendTestHelp" }}</small>
-							</label>
+							</div>
 							<div class="hstack justify-end buttons">
 								<button type="button" data-variant="primary" @click="onTest" :disabled="isNew || isLoading('campaigns.test')" :aria-busy="isLoading('campaigns.test')" data-spinner="small">{{ Icon "mail" }} {{ .L.T "globals.buttons.send" }}</button>
 							</div>

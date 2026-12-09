@@ -19,10 +19,10 @@
 					<input name="subject" maxlength="5000" x-model="form.subject" :disabled="!canEdit" required />
 				</label>
 
-				<label data-field>
-					{{ $root.L.T "globals.terms.tags" }}
-					<ot-taginput x-effect="$el.value = form.tags" @input="form.tags = normalizeTags($el.value)" :disabled="!canEdit"><input placeholder="{{ $root.L.T "globals.terms.tags" }}" maxlength="200" /></ot-taginput>
-				</label>
+				<div data-field>
+					<label for="campaign-tags">{{ $root.L.T "globals.terms.tags" }}</label>
+					<ot-taginput x-effect="$el.value = form.tags" @input="form.tags = normalizeTags($el.value)" :disabled="!canEdit"><input id="campaign-tags" placeholder="{{ $root.L.T "globals.terms.tags" }}" maxlength="200" /></ot-taginput>
+				</div>
 			</fieldset>
 
 			<fieldset class="card">
