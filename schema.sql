@@ -277,8 +277,8 @@ INSERT INTO settings (key, value) VALUES
     ('upload.filesystem', '{"upload_path": "uploads", "upload_uri": "/uploads"}'),
     ('upload.s3', '{"url": "https://ap-south-1.s3.amazonaws.com", "public_url": "", "aws_access_key_id": "", "aws_secret_access_key": "", "aws_default_region": "ap-south-1", "bucket": "", "bucket_domain": "", "bucket_path": "/", "bucket_type": "public", "expiry": "167h"}'),
     ('smtp',
-        '[{"enabled":true, "exclude_from_default":false, "host":"smtp.yoursite.com","port":25,"auth_protocol":"cram","username":"username","password":"password","hello_hostname":"","max_conns":10,"idle_timeout":"15s","wait_timeout":"5s","max_msg_retries":2,"msg_retry_delay":"10ms","tls_type":"STARTTLS","tls_skip_verify":false,"email_headers":[], "from_addresses":[]},
-          {"enabled":false, "exclude_from_default":false, "host":"smtp.gmail.com","port":465,"auth_protocol":"login","username":"username@gmail.com","password":"password","hello_hostname":"","max_conns":10,"idle_timeout":"15s","wait_timeout":"5s","max_msg_retries":2,"msg_retry_delay":"10ms","tls_type":"TLS","tls_skip_verify":false,"email_headers":[], "from_addresses":[]}]'),
+        '[{"enabled":true, "exclude_from_default":false, "host":"smtp.yoursite.com","port":25,"auth_protocol":"cram","username":"username","password":"password","hello_hostname":"","max_conns":10,"idle_timeout":"15s","wait_timeout":"5s","max_msg_retries":2,"msg_retry_delay":"10ms","tls_type":"STARTTLS","tls_skip_verify":false,"email_headers":[], "from_addresses":[], "use_for":["campaigns","system"], "priority":1, "limits":[], "reserve":0},
+          {"enabled":false, "exclude_from_default":false, "host":"smtp.gmail.com","port":465,"auth_protocol":"login","username":"username@gmail.com","password":"password","hello_hostname":"","max_conns":10,"idle_timeout":"15s","wait_timeout":"5s","max_msg_retries":2,"msg_retry_delay":"10ms","tls_type":"TLS","tls_skip_verify":false,"email_headers":[], "from_addresses":[], "use_for":["campaigns","system"], "priority":1, "limits":[], "reserve":0}]'),
     ('messengers', '[]'),
     ('bounce.enabled', 'false'),
     ('bounce.webhooks_enabled', 'false'),
@@ -358,6 +358,16 @@ CREATE TABLE sessions (
     created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT now() NOT NULL
 );
 DROP INDEX IF EXISTS idx_sessions; CREATE INDEX idx_sessions ON sessions (id, created_at);
+
+-- messages each SMTP server sent per minute, for its sending limits
+DROP TABLE IF EXISTS smtp_usage CASCADE;
+CREATE TABLE smtp_usage (
+    server     TEXT NOT NULL,
+    minute     TIMESTAMP WITH TIME ZONE NOT NULL,
+    count      INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (server, minute)
+);
+DROP INDEX IF EXISTS idx_smtp_usage_minute; CREATE INDEX idx_smtp_usage_minute ON smtp_usage(minute);
 
 -- materialized views
 

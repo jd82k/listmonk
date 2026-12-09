@@ -25,6 +25,10 @@ type Message struct {
 
 	// Messenger is the messenger backend to use: email|postback.
 	Messenger string
+
+	// SendHold is a sending slot the messenger held for the message, if any
+	// (see manager.Limiter).
+	SendHold any `json:"-"`
 }
 
 // Attachment represents a file or blob attachment that can be

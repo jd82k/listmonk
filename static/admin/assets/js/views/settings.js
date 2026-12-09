@@ -62,6 +62,12 @@ function component(settings, userRoles, listRoles) {
       d.smtp[i].strEmailHeaders = JSON.stringify(d.smtp[i].email_headers || [], null, 4);
       d.smtp[i].showHeaders = false;
       d.smtp[i].open = !!openState.smtp?.[i];
+
+      // Sending: no "use for" is both kinds.
+      if (!d.smtp[i].use_for?.length) d.smtp[i].use_for = ['campaigns', 'system'];
+      d.smtp[i].priority ??= 1;
+      d.smtp[i].limits ||= [];
+      d.smtp[i].reserve ??= 0;
     }
 
     // Messengers render as collapsible accordions too.
@@ -99,6 +105,7 @@ function component(settings, userRoles, listRoles) {
     listRoles,
 
     smtpTestItem: null,
+    smtpUsage: {},
     testEmail: '',
     errMsg: '',
 
@@ -106,6 +113,7 @@ function component(settings, userRoles, listRoles) {
 
     init() {
       this.$nextTick(() => this.buildSearchIndex());
+      this.loadSMTPUsage();
       this.$watch("form['security.oidc'].enabled", (enabled) => {
         if (enabled && !this.form['security.oidc'].redirect_url) {
           this.form['security.oidc'].redirect_url = `${this.form['app.root_url'].replace(/\/+$/, '')}/auth/oidc`;
@@ -271,6 +279,7 @@ function component(settings, userRoles, listRoles) {
         username: '', password: '', email_headers: [], strEmailHeaders: '[]', showHeaders: false,
         from_addresses: [], max_conns: 10, max_msg_retries: 2, msg_retry_delay: '10ms',
         idle_timeout: '15s', wait_timeout: '5s', tls_type: 'STARTTLS', tls_skip_verify: false,
+        use_for: ['campaigns', 'system'], priority: 1, limits: [], reserve: 0,
         open: true,
       });
       this.$nextTick(() => {
@@ -296,6 +305,25 @@ function component(settings, userRoles, listRoles) {
         tls_skip_verify: false,
       };
       this.$nextTick(() => document.querySelector(`.smtp-username-${n}`)?.focus());
+    },
+
+    // How much of each saved sending limit the servers have used.
+    async loadSMTPUsage() {
+      try {
+        this.smtpUsage = await api('settings.smtpUsage', '/settings/smtp/usage') || {};
+      } catch (e) {
+        this.smtpUsage = {};
+      }
+    },
+
+    // "87 used" for a server's limit, if it is saved as shown.
+    smtpUsageText(item, j) {
+      const used = this.smtpUsage[item.uuid]?.[j];
+      const l = item.limits[j];
+      if (!used || !l || used.count !== l.count || used.duration !== l.duration) {
+        return '';
+      }
+      return i18n.t('settings.smtp.limitUsed').replace('{num}', u.formatNumber(used.used));
     },
 
     showSMTPTest(n) {
@@ -395,6 +423,14 @@ function component(settings, userRoles, listRoles) {
         }
         form.smtp[i].email_headers = (form.smtp[i].strEmailHeaders && form.smtp[i].strEmailHeaders !== '[]')
           ? JSON.parse(form.smtp[i].strEmailHeaders) : [];
+
+        if (form.smtp[i].enabled && !form.smtp[i].use_for?.length) {
+          u.toast(`smtp #${i + 1}: ${i18n.t('settings.smtp.useForRequired')}`, 'danger');
+          return;
+        }
+        form.smtp[i].limits = (form.smtp[i].limits || []).map((l) => ({ count: Number(l.count) || 0, duration: (l.duration || '').trim() }));
+        form.smtp[i].priority = Number(form.smtp[i].priority) || 0;
+        form.smtp[i].reserve = form.smtp[i].use_for.length === 2 ? (Number(form.smtp[i].reserve) || 0) : 0;
       }
 
       // Bounce mailboxes.

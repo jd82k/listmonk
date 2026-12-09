@@ -91,6 +91,9 @@ globals.terms.unconfirmed
 globals.terms.settings
 settings.confirmRestart
 settings.smtp.testEnterEmail
+settings.smtp.useForRequired
+campaigns.waitingForLimits
+settings.smtp.limitUsed
 
 # Profile validation and two-factor authentication.
 globals.messages.invalidValue

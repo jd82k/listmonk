@@ -146,6 +146,31 @@ func TestSettingsValidation(t *testing.T) {
 		s.SMTP[1].IdleTimeout = ""
 		s.SMTP[1].MaxConns = 0
 	}, "")
+	type smtpLimit = struct {
+		Count    int    `json:"count"`
+		Duration string `json:"duration"`
+	}
+	f(func(s *models.Settings) {
+		s.SMTP[0].UseFor = []string{"campaigns"}
+		s.SMTP[0].Priority = 2
+		s.SMTP[0].Limits = []smtpLimit{{10, "1s"}, {100, "24h"}, {3000, "30d"}}
+		s.SMTP[0].Reserve = 99
+	}, "")
+	f(func(s *models.Settings) { s.SMTP[0].UseFor = []string{"newsletters"} }, "smtp[0].use_for[0]")
+	f(func(s *models.Settings) { s.SMTP[0].Priority = -1 }, "smtp[0].priority")
+	f(func(s *models.Settings) { s.SMTP[0].Limits = []smtpLimit{{0, "24h"}} }, "smtp[0].limits[0]")
+	f(func(s *models.Settings) { s.SMTP[0].Limits = []smtpLimit{{10, "1s"}, {10, "1w"}} }, "smtp[0].limits[1]")
+	f(func(s *models.Settings) { s.SMTP[0].Limits = make([]smtpLimit, 11) }, "smtp[0].limits")
+	// The reserve must leave campaigns some of every limit of a minute or longer, on a server that sends both.
+	f(func(s *models.Settings) {
+		s.SMTP[0].Limits = []smtpLimit{{5, "1s"}, {100, "24h"}}
+		s.SMTP[0].Reserve = 100
+	}, "smtp[0].reserve")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Limits = []smtpLimit{{5, "1s"}, {100, "24h"}}
+		s.SMTP[0].Reserve = 5
+	}, "")
+	f(func(s *models.Settings) { s.SMTP[0].Reserve = -1 }, "smtp[0].reserve")
 	f(func(s *models.Settings) { v := s.BounceActions["hard"]; v.Count = 0; s.BounceActions["hard"] = v }, "bounce.actions.hard.count")
 	f(func(s *models.Settings) { delete(s.BounceActions, "soft") }, "bounce.actions.soft")
 	f(func(s *models.Settings) {

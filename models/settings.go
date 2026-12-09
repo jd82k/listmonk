@@ -131,6 +131,13 @@ type Settings struct {
 		TLSSkipVerify      bool                `json:"tls_skip_verify"`
 		FromAddresses      []string            `json:"from_addresses"`
 		ExcludeFromDefault bool                `json:"exclude_from_default"`
+		UseFor             []string            `json:"use_for"`
+		Priority           int                 `json:"priority"`
+		Limits             []struct {
+			Count    int    `json:"count"`
+			Duration string `json:"duration"`
+		} `json:"limits"`
+		Reserve int `json:"reserve"`
 	} `json:"smtp"`
 
 	Messengers []struct {

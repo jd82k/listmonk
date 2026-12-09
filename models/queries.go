@@ -125,6 +125,9 @@ type Queries struct {
 	RegisterLinkClick *sqlx.Stmt `query:"register-link-click"`
 
 	GetSettings         *sqlx.Stmt `query:"get-settings"`
+	GetSMTPUsage        *sqlx.Stmt `query:"get-smtp-usage"`
+	AddSMTPUsage        *sqlx.Stmt `query:"add-smtp-usage"`
+	PruneSMTPUsage      *sqlx.Stmt `query:"prune-smtp-usage"`
 	UpdateSettings      *sqlx.Stmt `query:"update-settings"`
 	UpdateSettingsByKey *sqlx.Stmt `query:"update-settings-by-key"`
 

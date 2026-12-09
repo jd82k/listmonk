@@ -172,6 +172,15 @@ function component() {
       set('rate', Math.round(c.rate || 0));
       set('percent', `${c.to_send > 0 ? Math.floor((c.sent / c.to_send) * 100) : 0}%`);
 
+      // Waiting for the SMTP servers' sending limits.
+      const waiting = row.querySelector('[data-stat="waiting"]');
+      if (waiting) {
+        waiting.hidden = !c.waiting_until;
+        if (c.waiting_until) {
+          waiting.textContent = i18n.t('campaigns.waitingForLimits').replace('{time}', u.niceDate(c.waiting_until, true));
+        }
+      }
+
       const prog = row.querySelector('[data-stat="progress"]');
       if (prog) {
         prog.value = c.sent;
