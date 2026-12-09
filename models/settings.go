@@ -195,10 +195,10 @@ type ChannelWebhook struct {
 	Provider string `json:"provider"`
 
 	// Key is the signing or verification key of SendGrid, Forward Email,
-	// Lettermint, Resend and Mailgun.
+	// Lettermint, Resend, Mailgun and Mailtrap.
 	Key string `json:"key,omitempty"`
 
-	// Username and Password are Postmark's basic auth.
+	// Username and Password are the basic auth of Postmark and Mailjet.
 	Username string `json:"username"`
 	Password string `json:"password,omitempty"`
 
@@ -212,7 +212,7 @@ type ChannelWebhook struct {
 
 // BounceProviders are the providers whose bounce notifications a channel's
 // webhook can take.
-var BounceProviders = []string{"resend", "sendgrid", "postmark", "forwardemail", "lettermint", "mailgun", "ses", "azure"}
+var BounceProviders = []string{"resend", "sendgrid", "postmark", "forwardemail", "lettermint", "mailgun", "mailjet", "mailtrap", "ses", "azure"}
 
 // ChannelMailbox is a POP or IMAP mailbox that a channel's bounces arrive in.
 type ChannelMailbox struct {

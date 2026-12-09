@@ -28,6 +28,8 @@ type Hook struct {
 	lettermint   *webhooks.Lettermint
 	resend       *webhooks.Resend
 	mailgun      *webhooks.Mailgun
+	mailjet      *webhooks.Mailjet
+	mailtrap     *webhooks.Mailtrap
 }
 
 // NewHook returns the webhook of a channel for its provider.
@@ -52,6 +54,10 @@ func NewHook(channel string, w models.ChannelWebhook) (*Hook, error) {
 		h.resend, err = webhooks.NewResend(w.Key)
 	case "mailgun":
 		h.mailgun, err = webhooks.NewMailgun(w.Key)
+	case "mailjet":
+		h.mailjet = webhooks.NewMailjet(w.Username, w.Password)
+	case "mailtrap":
+		h.mailtrap, err = webhooks.NewMailtrap(w.Key)
 	default:
 		return nil, fmt.Errorf("unknown bounce provider %q", w.Provider)
 	}
@@ -115,6 +121,12 @@ func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, r
 
 	case "mailgun":
 		bounces, err = h.mailgun.ProcessBounce(body)
+
+	case "mailjet":
+		bounces, err = h.mailjet.ProcessBounce(body, c)
+
+	case "mailtrap":
+		bounces, err = h.mailtrap.ProcessBounce(hdr.Get("Mailtrap-Signature"), body)
 	}
 	if err != nil {
 		return nil, nil, err

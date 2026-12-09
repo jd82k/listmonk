@@ -214,6 +214,18 @@ func TestSettingsValidation(t *testing.T) {
 	}, "smtp[0].bounces.webhook.password")
 	f(func(s *models.Settings) {
 		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "mailjet", Password: "p"}
+	}, "smtp[0].bounces.webhook.username")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "mailjet", Username: "u", Password: "p"}
+	}, "")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook.Provider = "mailtrap"
+	}, "smtp[0].bounces.webhook.key")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
 		s.SMTP[0].Bounces.Webhook.Provider = "ses"
 	}, "smtp[0].bounces.webhook.topic_arns")
 	f(func(s *models.Settings) { s.SMTP[0].Bounces.Webhook.TopicARNs = []string{"bad"} }, "smtp[0].bounces.webhook.topic_arns[0]")
