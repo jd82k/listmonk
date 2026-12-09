@@ -69,9 +69,10 @@ func NewHook(channel string, w models.ChannelWebhook) (*Hook, error) {
 }
 
 // Process checks a notification sent to the channel's webhook URL and returns
-// its bounces, recorded as the channel's. resp, if not nil, is the reply that the
+// its bounces, recorded as the channel's, and the e-mails of those who
+// unsubscribed at the provider. resp, if not nil, is the reply that the
 // provider expects in place of the usual one (a subscription validation).
-func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, resp json.RawMessage, err error) {
+func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, unsubs []string, resp json.RawMessage, err error) {
 	hdr := c.Request().Header
 
 	switch h.Provider {
@@ -123,17 +124,17 @@ func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, r
 		bounces, err = h.mailgun.ProcessBounce(body)
 
 	case "mailjet":
-		bounces, err = h.mailjet.ProcessBounce(body, c)
+		bounces, unsubs, err = h.mailjet.ProcessBounce(body, c)
 
 	case "mailtrap":
-		bounces, err = h.mailtrap.ProcessBounce(hdr.Get("Mailtrap-Signature"), body)
+		bounces, unsubs, err = h.mailtrap.ProcessBounce(hdr.Get("Mailtrap-Signature"), body)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	for i := range bounces {
 		bounces[i].Channel = h.Channel
 	}
-	return bounces, resp, nil
+	return bounces, unsubs, resp, nil
 }

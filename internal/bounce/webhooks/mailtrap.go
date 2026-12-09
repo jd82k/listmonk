@@ -23,7 +23,8 @@ type mailtrapEvent struct {
 	Email     string `json:"email"`
 }
 
-// Mailtrap handles bounce and complaint webhook notifications from Mailtrap.
+// Mailtrap handles bounce, complaint and unsubscribe webhook notifications from
+// Mailtrap.
 type Mailtrap struct {
 	key []byte
 }
@@ -40,19 +41,26 @@ func NewMailtrap(signingSecret string) (*Mailtrap, error) {
 	return &Mailtrap{key: []byte(key)}, nil
 }
 
-// ProcessBounce verifies a Mailtrap webhook notification and returns its bounces.
+// ProcessBounce verifies a Mailtrap webhook notification and returns its bounces,
+// and the e-mails of those who unsubscribed.
+//
+// Mailtrap puts its own List-Unsubscribe header in messages of its bulk stream:
+// a recipient who unsubscribes with their mail program's button unsubscribes at
+// Mailtrap, from all mail of the sending domain, and Mailtrap sends an
+// unsubscribe event and rejects later messages to them.
+//
 // Mailtrap signs the raw body with HMAC-SHA256, hex encoded, in the header
 // Mailtrap-Signature. The body is JSON ({"events": [...]}) or JSON Lines (one
 // event per line), as chosen in the webhook's settings.
-func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, error) {
+func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, []string, error) {
 	sigB, err := hex.DecodeString(strings.TrimSpace(sig))
 	if err != nil || len(sigB) == 0 {
-		return nil, fmt.Errorf("invalid signature")
+		return nil, nil, fmt.Errorf("invalid signature")
 	}
 	mac := hmac.New(sha256.New, m.key)
 	mac.Write(body)
 	if !hmac.Equal(sigB, mac.Sum(nil)) {
-		return nil, fmt.Errorf("invalid signature")
+		return nil, nil, fmt.Errorf("invalid signature")
 	}
 
 	// Read the events of both formats: each top-level object is either the
@@ -67,10 +75,10 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, erro
 		if err := dec.Decode(&raw); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
+			return nil, nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
 		}
 		if err := json.Unmarshal(raw, &obj); err != nil {
-			return nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
+			return nil, nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
 		}
 		if obj.Events != nil {
 			raws = append(raws, obj.Events...)
@@ -79,11 +87,20 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, erro
 		}
 	}
 
-	var out []models.Bounce
+	var (
+		out    []models.Bounce
+		unsubs []string
+	)
 	for _, raw := range raws {
 		var e mailtrapEvent
 		if err := json.Unmarshal(raw, &e); err != nil {
-			return nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
+			return nil, nil, fmt.Errorf("error unmarshalling Mailtrap notification: %v", err)
+		}
+
+		email := strings.ToLower(strings.TrimSpace(e.Email))
+		if email == "" {
+			// Nothing to record, and a retry would not change that.
+			continue
 		}
 
 		var typ string
@@ -94,16 +111,13 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, erro
 			typ = models.BounceTypeSoft
 		case "spam":
 			typ = models.BounceTypeComplaint
+		case "unsubscribe":
+			unsubs = append(unsubs, email)
+			continue
 		default:
 			// Ignore other events. A "reject" is a message to an address already
-			// on Mailtrap's suppression list, after a bounce or complaint that was
-			// recorded then, or an unsubscription made in Mailtrap.
-			continue
-		}
-
-		email := strings.ToLower(strings.TrimSpace(e.Email))
-		if email == "" {
-			// Nothing to record, and a retry would not change that.
+			// on Mailtrap's suppression list, after a bounce, complaint or
+			// unsubscription that was recorded then.
 			continue
 		}
 
@@ -121,5 +135,5 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, erro
 		})
 	}
 
-	return out, nil
+	return out, unsubs, nil
 }
