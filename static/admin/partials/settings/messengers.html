@@ -52,11 +52,11 @@
 							<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
 						</label>
 
-						<label data-field>
-							{{ .L.T "settings.smtp.fromAddresses" }}
-							<ot-taginput x-model="item.from_addresses"><input placeholder="user@example.com, anothersite.com" /></ot-taginput>
+						<div data-field>
+							<label :for="`messenger-from-${n}`">{{ .L.T "settings.smtp.fromAddresses" }}</label>
+							<ot-taginput x-model="item.from_addresses"><input :id="`messenger-from-${n}`" placeholder="user@example.com, anothersite.com" /></ot-taginput>
 							<small data-hint>{{ .L.T "settings.messengers.fromAddressesHelp" }}</small>
-						</label>
+						</div>
 					</fieldset>
 					<fieldset class="card">
 						<legend>{{ .L.T "globals.terms.connection" }}</legend>

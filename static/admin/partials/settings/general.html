@@ -49,11 +49,11 @@
 			<small data-hint>{{ .L.T "settings.general.fromEmailHelp" }}</small>
 		</label>
 
-		<label data-field>
-			{{ .L.T "settings.general.adminNotifEmails" }}
-			<ot-taginput x-model="form['app.notify_emails']"><input placeholder="you@yoursite.com" /></ot-taginput>
+		<div data-field>
+			<label for="notify-emails">{{ .L.T "settings.general.adminNotifEmails" }}</label>
+			<ot-taginput x-model="form['app.notify_emails']"><input id="notify-emails" placeholder="you@yoursite.com" /></ot-taginput>
 			<small data-hint>{{ .L.T "settings.general.adminNotifEmailsHelp" }}</small>
-		</label>
+		</div>
 	</fieldset>
 
 	<fieldset class="card" data-keywords="subscription public page api opt-in optin confirmation double signup">
