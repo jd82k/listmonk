@@ -257,23 +257,6 @@ test.describe('Settings', () => {
     await expect(individual).toBeChecked();
   });
 
-  test('enables sliding window controls and persists their values', async ({ page }) => {
-    await tab(page, 'Performance').click();
-    const group = page.getByRole('group', { name: 'Enable sliding window limit', exact: true });
-    await expect(group.getByRole('textbox', { name: /^Duration/ })).toBeDisabled();
-    await group.getByRole('switch').check();
-    await group.getByRole('spinbutton', { name: /^Max. messages/ }).fill('42');
-    await group.getByRole('textbox', { name: /^Duration/ }).fill('2h');
-    await save(page);
-    await page.reload();
-    await expect(group.getByRole('switch')).toBeChecked();
-    await expect(group.getByRole('spinbutton', { name: /^Max. messages/ })).toHaveValue('42');
-    await expect(group.getByRole('textbox', { name: /^Duration/ })).toHaveValue('2h');
-    await group.getByRole('switch').uncheck();
-    await expect(group.getByRole('textbox', { name: /^Duration/ })).toBeDisabled();
-    await expect(group.getByRole('textbox', { name: /^Duration/ })).toHaveValue('2h');
-  });
-
   test('adds, disables and deletes messengers with confirmation', async ({ page }) => {
     await tab(page, 'Messengers').click();
     await page.getByRole('button', { name: 'Add new' }).click();

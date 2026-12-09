@@ -31,12 +31,12 @@ SELECT COALESCE((SELECT value FROM settings WHERE key = 'sending.renames'), '[]'
 -- name: get-unfinished-campaign-messengers
 SELECT name, messenger FROM campaigns WHERE status NOT IN ('finished', 'cancelled') ORDER BY id;
 
--- name: get-smtp-usage
-SELECT server, minute, count FROM smtp_usage WHERE server = $1 AND minute >= $2 ORDER BY minute;
+-- name: get-channel-usage
+SELECT channel, minute, count FROM channel_usage WHERE channel = $1 AND minute >= $2 ORDER BY minute;
 
--- name: add-smtp-usage
-INSERT INTO smtp_usage (server, minute, count) VALUES ($1, $2, $3)
-    ON CONFLICT (server, minute) DO UPDATE SET count = smtp_usage.count + EXCLUDED.count;
+-- name: add-channel-usage
+INSERT INTO channel_usage (channel, minute, count) VALUES ($1, $2, $3)
+    ON CONFLICT (channel, minute) DO UPDATE SET count = channel_usage.count + EXCLUDED.count;
 
--- name: prune-smtp-usage
-DELETE FROM smtp_usage WHERE minute < $1;
+-- name: prune-channel-usage
+DELETE FROM channel_usage WHERE minute < $1;
