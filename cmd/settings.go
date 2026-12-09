@@ -666,9 +666,9 @@ func (a *App) TestSMTPSettings(c *echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{a.bufLog.Lines()})
 }
 
-// GetSMTPUsage returns how much of each of its sending limits every enabled
+// GetSendingUsage returns how much of each of its sending limits every enabled
 // channel (SMTP server or messenger) has used, by the channel's UUID.
-func (a *App) GetSMTPUsage(c *echo.Context) error {
+func (a *App) GetSendingUsage(c *echo.Context) error {
 	out := map[string][]sendlimit.WindowUsage{}
 	for _, ch := range a.sending.channels {
 		if u := a.sending.limits.Usage(ch.ID); len(u) > 0 {

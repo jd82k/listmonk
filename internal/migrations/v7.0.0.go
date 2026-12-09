@@ -115,15 +115,37 @@ func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger
 		return err
 	}
 
-	// Messages each SMTP server sent per minute, for its sending limits.
+	// Messages each SMTP server and messenger sent per minute, for its sending
+	// limits. Earlier nightly builds kept SMTP servers' counts in smtp_usage.
 	if _, err := db.Exec(`
-        CREATE TABLE IF NOT EXISTS smtp_usage (
-            server     TEXT NOT NULL,
+        DO $$
+        BEGIN
+            IF to_regclass('smtp_usage') IS NOT NULL AND to_regclass('channel_usage') IS NULL THEN
+                ALTER TABLE smtp_usage RENAME TO channel_usage;
+                ALTER TABLE channel_usage RENAME COLUMN server TO channel;
+                ALTER INDEX IF EXISTS idx_smtp_usage_minute RENAME TO idx_channel_usage_minute;
+                IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'smtp_usage_pkey') THEN
+                    ALTER TABLE channel_usage RENAME CONSTRAINT smtp_usage_pkey TO channel_usage_pkey;
+                END IF;
+            END IF;
+        END $$;
+        DROP TABLE IF EXISTS smtp_usage;
+        CREATE TABLE IF NOT EXISTS channel_usage (
+            channel    TEXT NOT NULL,
             minute     TIMESTAMP WITH TIME ZONE NOT NULL,
             count      INT NOT NULL DEFAULT 0,
-            PRIMARY KEY (server, minute)
+            PRIMARY KEY (channel, minute)
         );
-        CREATE INDEX IF NOT EXISTS idx_smtp_usage_minute ON smtp_usage(minute);
+        CREATE INDEX IF NOT EXISTS idx_channel_usage_minute ON channel_usage(minute);
+	`); err != nil {
+		return err
+	}
+
+	// The global message rate and sliding window are gone: SMTP servers and
+	// messengers have their own sending limits.
+	if _, err := db.Exec(`
+        DELETE FROM settings WHERE key IN ('app.message_rate', 'app.message_sliding_window',
+            'app.message_sliding_window_duration', 'app.message_sliding_window_rate');
 	`); err != nil {
 		return err
 	}

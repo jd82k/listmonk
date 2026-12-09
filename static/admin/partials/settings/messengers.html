@@ -1,5 +1,5 @@
 {{ define "settings-messengers" -}}
-<div class="mb-6 settings-items messengers" data-keywords="messenger sms push notification webhook postback external channel" x-show="form.messengers.length > 0">
+<div class="mb-6 settings-items messengers" data-keywords="messenger sms push notification webhook postback external channel limits quota priority reserve" x-show="form.messengers.length > 0">
 	<template x-for="(item, n) in form.messengers" :key="n">
 		<details class="repeat-block" :open="item.open" @toggle="setOpen('messengers', n, $event.target.open)">
 			<summary>
@@ -84,6 +84,8 @@
 							</div>
 						</div>
 					</fieldset>
+
+					{{ template "settings-channel-sending" . }}
 				</div>
 			</div>
 		</details>

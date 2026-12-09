@@ -140,12 +140,6 @@ type Manager struct {
 	campMsgQ  chan CampaignMessage
 	msgQ      chan models.Message
 
-	// Sliding window keeps track of the total number of messages sent in a period
-	// and on reaching the specified limit, waits until the window is over before
-	// sending further messages.
-	slidingCount int
-	slidingStart time.Time
-
 	tplFuncs template.FuncMap
 }
 
@@ -173,26 +167,22 @@ type CampaignMessage struct {
 // Config has parameters for configuring the manager.
 type Config struct {
 	// Number of subscribers to pull from the DB in a single iteration.
-	BatchSize             int
-	Concurrency           int
-	MessageRate           int
-	MaxSendErrors         int
-	SlidingWindow         bool
-	SlidingWindowDuration time.Duration
-	SlidingWindowRate     int
-	RequeueOnError        bool
-	FromEmail             string
-	IndividualTracking    bool
-	DisableTracking       bool
-	LinkTrackURL          string
-	UnsubURL              string
-	ManageURL             string
-	OptinURL              string
-	MessageURL            string
-	ViewTrackURL          string
-	ArchiveURL            string
-	RootURL               string
-	UnsubHeader           bool
+	BatchSize          int
+	Concurrency        int
+	MaxSendErrors      int
+	RequeueOnError     bool
+	FromEmail          string
+	IndividualTracking bool
+	DisableTracking    bool
+	LinkTrackURL       string
+	UnsubURL           string
+	ManageURL          string
+	OptinURL           string
+	MessageURL         string
+	ViewTrackURL       string
+	ArchiveURL         string
+	RootURL            string
+	UnsubHeader        bool
 
 	// Interval to scan the DB for active campaign checkpoints.
 	ScanInterval time.Duration
@@ -207,6 +197,10 @@ type Config struct {
 
 var pushTimeout = time.Second * 3
 
+// queuePerWorker is how many messages the queues hold for each worker. How fast
+// messages go out is set by the sending limits of the channels.
+const queuePerWorker = 20
+
 // New returns a new instance of Mailer.
 func New(cfg Config, store Store, i *i18n.I18n, signer *urlsign.Signer, l *log.Logger) *Manager {
 	if cfg.BatchSize < 1 {
@@ -214,9 +208,6 @@ func New(cfg Config, store Store, i *i18n.I18n, signer *urlsign.Signer, l *log.L
 	}
 	if cfg.Concurrency < 1 {
 		cfg.Concurrency = 1
-	}
-	if cfg.MessageRate < 1 {
-		cfg.MessageRate = 1
 	}
 
 	m := &Manager{
@@ -227,15 +218,14 @@ func New(cfg Config, store Store, i *i18n.I18n, signer *urlsign.Signer, l *log.L
 		fnNotify: func(subject string, data any) error {
 			return notifs.NotifySystem(subject, notifs.TplCampaignStatus, data, nil)
 		},
-		log:          l,
-		messengers:   make(map[string]Messenger),
-		pipes:        make(map[int]*pipe),
-		tpls:         make(map[int]*models.Template),
-		links:        make(map[string]string),
-		nextPipes:    make(chan *pipe, 1000),
-		campMsgQ:     make(chan CampaignMessage, cfg.Concurrency*cfg.MessageRate*2),
-		msgQ:         make(chan models.Message, cfg.Concurrency*cfg.MessageRate*2),
-		slidingStart: time.Now(),
+		log:        l,
+		messengers: make(map[string]Messenger),
+		pipes:      make(map[int]*pipe),
+		tpls:       make(map[int]*models.Template),
+		links:      make(map[string]string),
+		nextPipes:  make(chan *pipe, 1000),
+		campMsgQ:   make(chan CampaignMessage, cfg.Concurrency*queuePerWorker),
+		msgQ:       make(chan models.Message, cfg.Concurrency*queuePerWorker),
 	}
 	m.tplFuncs = m.makeGnericFuncMap()
 
@@ -556,8 +546,6 @@ func (m *Manager) scanCampaigns(tick time.Duration) {
 // worker is a blocking function that perpetually listents to events (message) on different
 // queues and processes them.
 func (m *Manager) worker() {
-	// Counter to keep track of the message / sec rate limit.
-	numMsg := 0
 	for {
 		select {
 		// Campaign message.
@@ -574,13 +562,6 @@ func (m *Manager) worker() {
 				msg.pipe.wg.Done()
 				continue
 			}
-
-			// Pause on hitting the message rate.
-			if numMsg >= m.cfg.MessageRate {
-				time.Sleep(time.Second)
-				numMsg = 0
-			}
-			numMsg++
 
 			// Outgoing message.
 			out := models.Message{

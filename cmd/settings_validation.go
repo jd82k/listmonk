@@ -26,10 +26,6 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// This bounds each manager queue to 200000 entries, independently of the
-// individual controls exposed by the performance form.
-const maxSettingsRateProduct = 100000
-
 func (a *App) validateSettings(s models.Settings) error {
 	if err := validateSettings(s); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -109,18 +105,7 @@ func validateSettings(s models.Settings) error {
 	// Performance numbers.
 	check(s.AppBatchSize >= 1 && s.AppBatchSize <= 100000, "app.batch_size", "must be between 1 and 100000")
 	check(s.AppConcurrency >= 1 && s.AppConcurrency <= 10000, "app.concurrency", "must be between 1 and 10000")
-	check(s.AppMessageRate >= 1 && s.AppMessageRate <= 100000, "app.message_rate", "must be between 1 and 100000")
-	if s.AppConcurrency > 0 && s.AppMessageRate > 0 {
-		check(s.AppConcurrency <= maxSettingsRateProduct/s.AppMessageRate, "app.message_rate", "concurrency * message_rate must not exceed 100000")
-	}
 	check(s.AppMaxSendErrors >= 0 && s.AppMaxSendErrors <= 100000, "app.max_send_errors", "must be between 0 and 100000 (0 disables the threshold)")
-
-	// Sliding window.
-	check(s.AppMessageSlidingWindowRate >= 0 && s.AppMessageSlidingWindowRate <= 10000000 && (!s.AppMessageSlidingWindow || s.AppMessageSlidingWindowRate > 0),
-		"app.message_sliding_window_rate", "must be between 1 and 10000000 when enabled, otherwise 0 to 10000000")
-	if s.AppMessageSlidingWindow {
-		duration(s.AppMessageSlidingWindowDuration, "app.message_sliding_window_duration", time.Second+1, math.MaxInt64)
-	}
 
 	if s.CacheSlowQueries {
 		cron(s.CacheSlowQueriesInterval, "app.cache_slow_queries_interval")
@@ -240,6 +225,25 @@ func validateSettings(s models.Settings) error {
 		seen[value] = true
 	}
 
+	// channelSending validates a channel's priority, sending limits and reserve.
+	channelSending := func(priority int, limits []models.ChannelLimit, reserve int, p string) {
+		check(priority >= 0 && priority <= 1000, p+"priority", "must be between 0 and 1000")
+		check(len(limits) <= 10, p+"limits", "must have at most 10 limits")
+		for j, l := range limits {
+			f := fmt.Sprintf("%slimits[%d]", p, j)
+			if e := sendlimit.ValidateLimit(sendlimit.Limit(l)); e != nil {
+				check(false, f, e.Error())
+				continue
+			}
+
+			// Campaigns must be left some of every limit the reserve applies to.
+			if d, _ := sendlimit.ParseDuration(l.Duration); d >= time.Minute {
+				check(reserve < l.Count, p+"reserve", "must be less than the count of every limit of a minute or longer")
+			}
+		}
+		check(reserve >= 0 && reserve <= 1_000_000_000, p+"reserve", "must be between 0 and 1000000000")
+	}
+
 	// fromAddresses validates a channel's From addresses and domains.
 	fromAddresses := func(values []string, p string) {
 		check(len(values) <= 100, p+"from_addresses", "must have at most 100 entries")
@@ -294,21 +298,7 @@ func validateSettings(s models.Settings) error {
 			}
 		}
 
-		check(v.Priority >= 0 && v.Priority <= 1000, p+"priority", "must be between 0 and 1000")
-		check(len(v.Limits) <= 10, p+"limits", "must have at most 10 limits")
-		for j, l := range v.Limits {
-			f := fmt.Sprintf("%slimits[%d]", p, j)
-			if e := sendlimit.ValidateLimit(sendlimit.Limit(l)); e != nil {
-				check(false, f, e.Error())
-				continue
-			}
-
-			// Campaigns must be left some of every limit the reserve applies to.
-			if d, _ := sendlimit.ParseDuration(l.Duration); d >= time.Minute {
-				check(v.Reserve < l.Count, p+"reserve", "must be less than the count of every limit of a minute or longer")
-			}
-		}
-		check(v.Reserve >= 0 && v.Reserve <= 1_000_000_000, p+"reserve", "must be between 0 and 1000000000")
+		channelSending(v.Priority, v.Limits, v.Reserve, p)
 
 		fromAddresses(v.FromAddresses, p)
 	}
@@ -332,6 +322,7 @@ func validateSettings(s models.Settings) error {
 		if v.Enabled || v.Timeout != "" {
 			duration(v.Timeout, p+"timeout", 0, math.MaxInt64)
 		}
+		channelSending(v.Priority, v.Limits, v.Reserve, p)
 		fromAddresses(v.FromAddresses, p)
 	}
 

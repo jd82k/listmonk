@@ -125,12 +125,12 @@ type Queries struct {
 	RegisterLinkClick *sqlx.Stmt `query:"register-link-click"`
 
 	GetSettings         *sqlx.Stmt `query:"get-settings"`
-	GetSMTPUsage        *sqlx.Stmt `query:"get-smtp-usage"`
+	GetChannelUsage     *sqlx.Stmt `query:"get-channel-usage"`
 	AddSendingRenames   *sqlx.Stmt `query:"add-sending-renames"`
 	GetSendingRenames   *sqlx.Stmt `query:"get-sending-renames"`
 	GetUnfinishedMsgrs  *sqlx.Stmt `query:"get-unfinished-campaign-messengers"`
-	AddSMTPUsage        *sqlx.Stmt `query:"add-smtp-usage"`
-	PruneSMTPUsage      *sqlx.Stmt `query:"prune-smtp-usage"`
+	AddChannelUsage     *sqlx.Stmt `query:"add-channel-usage"`
+	PruneChannelUsage   *sqlx.Stmt `query:"prune-channel-usage"`
 	UpdateSettings      *sqlx.Stmt `query:"update-settings"`
 	UpdateSettingsByKey *sqlx.Stmt `query:"update-settings-by-key"`
 

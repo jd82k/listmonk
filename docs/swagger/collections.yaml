@@ -2379,14 +2379,6 @@ components:
           type: integer
         app.max_send_errors:
           type: integer
-        app.message_rate:
-          type: integer
-        app.message_sliding_window:
-          type: boolean
-        app.message_sliding_window_duration:
-          type: string
-        app.message_sliding_window_rate:
-          type: integer
         privacy.individual_tracking:
           type: boolean
         privacy.unsubscribe_header:

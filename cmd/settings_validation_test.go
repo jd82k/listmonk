@@ -90,12 +90,8 @@ func TestSettingsValidation(t *testing.T) {
 	f(func(s *models.Settings) { s.AppBatchSize = 0 }, "app.batch_size")
 	f(func(s *models.Settings) { s.AppBatchSize = 100001 }, "app.batch_size")
 	f(func(s *models.Settings) { s.AppConcurrency = math.MaxInt }, "app.concurrency")
-	f(func(s *models.Settings) { s.AppMessageRate = 10001 }, "app.message_rate")
-	f(func(s *models.Settings) { s.AppMessageRate = 10000 }, "")
 	f(func(s *models.Settings) { s.AppMaxSendErrors = -1 }, "app.max_send_errors")
 	f(func(s *models.Settings) { s.AppMaxSendErrors = 0 }, "")
-	f(func(s *models.Settings) { s.AppMessageSlidingWindow = true; s.AppMessageSlidingWindowRate = 0 }, "app.message_sliding_window_rate")
-	f(func(s *models.Settings) { s.AppMessageSlidingWindow = true; s.AppMessageSlidingWindowDuration = "1s" }, "app.message_sliding_window_duration")
 	f(func(s *models.Settings) { s.CacheSlowQueries = true; s.CacheSlowQueriesInterval = "bad" }, "app.cache_slow_queries_interval")
 	f(func(s *models.Settings) { s.PrivacyExportable = []string{"password"} }, "privacy.exportable[0]")
 	f(func(s *models.Settings) { s.DomainAllowlist = []string{"https://example.com"} }, "privacy.domain_allowlist[0]")
@@ -355,14 +351,14 @@ func TestSettingsSingleKey(t *testing.T) {
 
 	f("unknown", `1`, true)
 	f("internal.secret_key", `"secret"`, true)
-	f("app.message_rate", `"10"`, true)
-	f("app.message_rate", `null`, true)
-	f("app.message_rate", `0`, true)
-	f("app.message_rate", `10001`, true)
+	f("app.message_rate", `10`, true)
+	f("app.concurrency", `"10"`, true)
+	f("app.concurrency", `null`, true)
+	f("app.concurrency", `0`, true)
 	f("upload.provider", `"s3"`, true)
 	f("smtp", `null`, true)
 	s := f("app.site_name", `"Updated"`, false)
-	if s.AppSiteName != "Updated" || s.AppMessageRate != cur.AppMessageRate {
+	if s.AppSiteName != "Updated" || s.AppConcurrency != cur.AppConcurrency {
 		t.Fatal("single-key overlay changed unrelated settings")
 	}
 	s = f("app.notify_emails", `null`, false)
@@ -404,6 +400,11 @@ func TestSettingsIntegrations(t *testing.T) {
 	f("messengers", `[{"name":"sms", "timeout":"bad"}]`, "messengers[0].timeout")
 	f("messengers", `[{"name":"sms", "max_conns":-1}]`, "messengers[0].max_conns")
 	f("messengers", `[{"name":"sms", "max_msg_retries":-1}]`, "messengers[0].max_msg_retries")
+	// Messengers have sending limits as SMTP servers do.
+	f("messengers", `[{"name":"sms", "priority":2, "limits":[{"count":100,"duration":"24h"}], "reserve":10}]`, "")
+	f("messengers", `[{"name":"sms", "limits":[{"count":0,"duration":"24h"}]}]`, "messengers[0].limits[0]")
+	f("messengers", `[{"name":"sms", "limits":[{"count":10,"duration":"24h"}], "reserve":10}]`, "messengers[0].reserve")
+	f("messengers", `[{"name":"sms", "priority":-1}]`, "messengers[0].priority")
 	f("security.oidc", `{"enabled":true,"provider_url":"https://example.com","redirect_url":"https://listmonk.example.com/auth/oidc","client_id":"client","client_secret":"secret"}`, "")
 	f("security.oidc", `{"enabled":false,"provider_url":"not-a-url"}`, "security.oidc.provider_url")
 	f("security.oidc", `{"roles":[{"claim":" ","match":"staff"}]}`, "security.oidc.roles[0].claim")
@@ -463,10 +464,9 @@ func TestSettingsCompatibility(t *testing.T) {
 		}
 	}
 	for _, enabled := range []bool{false, true} {
-		for _, key := range []string{"app.cache_slow_queries_interval", "app.message_sliding_window_duration", "maintenance.db", "upload.s3"} {
+		for _, key := range []string{"app.cache_slow_queries_interval", "maintenance.db", "upload.s3"} {
 			s := defaultSettings(t)
 			s.CacheSlowQueries = enabled
-			s.AppMessageSlidingWindow = enabled
 			s.MaintenanceDB.Vacuum = enabled
 			if enabled {
 				s.UploadProvider = "s3"
@@ -475,8 +475,6 @@ func TestSettingsCompatibility(t *testing.T) {
 			switch key {
 			case "app.cache_slow_queries_interval":
 				s.CacheSlowQueriesInterval = "invalid"
-			case "app.message_sliding_window_duration":
-				s.AppMessageSlidingWindowDuration = "invalid"
 			case "maintenance.db":
 				s.MaintenanceDB.VacuumInterval = "invalid"
 			case "upload.s3":

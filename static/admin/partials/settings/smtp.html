@@ -179,33 +179,7 @@
 						</label>
 					</fieldset>
 
-					<fieldset class="card" :disabled="!item.enabled">
-						<legend>{{ .L.T "settings.smtp.sending" }}</legend>
-						<label data-field>
-							{{ .L.T "settings.smtp.priority" }}
-							<input type="number" min="0" max="1000" placeholder="1" x-model.number="item.priority" />
-							<small data-hint>{{ .L.T "settings.smtp.priorityHelp" }}</small>
-						</label>
-						<div data-field>
-							<label>{{ .L.T "settings.smtp.limits" }}</label>
-							<template x-for="(l, j) in item.limits" :key="j">
-								<div class="hstack gap-2 mb-2">
-									<input type="number" min="1" placeholder="100" :aria-label="'{{ .L.T "settings.smtp.limitCount" }}'" x-model.number="l.count" style="max-width: 9rem" />
-									<span class="text-light">{{ .L.T "settings.smtp.limitPer" }}</span>
-									<input maxlength="10" placeholder="24h" :aria-label="'{{ .L.T "settings.smtp.limitDuration" }}'" x-model="l.duration" style="max-width: 7rem" />
-									<small class="text-light" x-text="smtpUsageText(item, j)"></small>
-									<button type="button" class="outline small" data-variant="danger" @click.prevent="item.limits.splice(j, 1)" :aria-label="'{{ .L.T "globals.buttons.delete" }}'">{{ Icon "trash-2" }}</button>
-								</div>
-							</template>
-							<p class="mb-0" x-show="item.limits.length < 10"><a href="#" @click.prevent="item.limits.push({ count: null, duration: '' })">{{ Icon "plus" }} {{ .L.T "settings.smtp.addLimit" }}</a></p>
-							<small data-hint>{{ .L.T "settings.smtp.limitsHelp" }}</small>
-						</div>
-						<label data-field x-show="item.limits.length > 0">
-							{{ .L.T "settings.smtp.reserve" }}
-							<input type="number" min="0" placeholder="0" x-model.number="item.reserve" />
-							<small data-hint>{{ .L.T "settings.smtp.reserveHelp" }}</small>
-						</label>
-					</fieldset>
+					{{ template "settings-channel-sending" . }}
 
 					<template x-if="item.email_headers.length === 0 && !item.showHeaders">
 						<p><a href="#" @click.prevent="item.showHeaders = true">{{ Icon "plus" }} {{ .L.T "settings.smtp.setCustomHeaders" }}</a></p>
