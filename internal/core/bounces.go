@@ -75,7 +75,8 @@ func (c *Core) RecordBounce(b models.Bounce) error {
 		b.Meta,
 		b.CreatedAt,
 		action.Count,
-		action.Action)
+		action.Action,
+		b.Channel)
 
 	if err != nil {
 		// Ignore the error if it complained of no subscriber.

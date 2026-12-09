@@ -283,15 +283,6 @@ INSERT INTO settings (key, value) VALUES
     ('bounce.enabled', 'false'),
     ('bounce.webhooks_enabled', 'false'),
     ('bounce.actions', '{"soft": {"count": 2, "action": "none"}, "hard": {"count": 1, "action": "blocklist"}, "complaint" : {"count": 1, "action": "blocklist"}}'),
-    ('bounce.ses', '{"enabled": false, "topic_arns": []}'),
-    ('bounce.azure', '{"enabled": false, "shared_secret": "", "shared_secret_header": ""}'),
-    ('bounce.sendgrid', '{"enabled": false, "key": ""}'),
-    ('bounce.postmark', '{"enabled": false, "username": "", "password": ""}'),
-    ('bounce.forwardemail', '{"enabled": false, "key": ""}'),
-    ('bounce.lettermint', '{"enabled": false, "key": ""}'),
-    ('bounce.resend', '{"enabled": false, "key": ""}'),
-    ('bounce.mailboxes',
-        '[{"enabled":false, "type": "pop", "host":"pop.yoursite.com","port":995,"auth_protocol":"userpass","username":"username","password":"password","return_path": "bounce@listmonk.yoursite.com","scan_interval":"15m","tls_enabled":true,"tls_skip_verify":false}]'),
     ('appearance.admin.custom_css', '""'),
     ('appearance.admin.custom_js', '""'),
     ('appearance.public.custom_css', '""'),
@@ -306,6 +297,8 @@ CREATE TABLE bounces (
     campaign_id      INTEGER NULL REFERENCES campaigns(id) ON DELETE SET NULL ON UPDATE CASCADE,
     type             bounce_type NOT NULL DEFAULT 'hard',
     source           TEXT NOT NULL DEFAULT '',
+    -- the SMTP server or messenger (by name) it came back for, or API
+    channel          TEXT NOT NULL DEFAULT '',
     meta             JSONB NOT NULL DEFAULT '{}',
     created_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

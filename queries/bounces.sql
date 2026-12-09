@@ -21,8 +21,8 @@ block2 AS (
 ),
 bounce AS (
     -- Record the bounce if the subscriber is not already blocklisted;
-    INSERT INTO bounces (subscriber_id, campaign_id, type, source, meta, created_at)
-    SELECT (SELECT id FROM sub), (SELECT id FROM camp), $4, $5, $6, $7
+    INSERT INTO bounces (subscriber_id, campaign_id, type, source, channel, meta, created_at)
+    SELECT (SELECT id FROM sub), (SELECT id FROM camp), $4, $5, $10, $6, $7
     WHERE NOT EXISTS (SELECT 1 WHERE (SELECT status FROM sub) = 'blocklisted' OR (SELECT num FROM num) > $8)
 )
 -- This delete  will only run when $9 = 'delete' and the number of bounces exceed $8.
@@ -34,6 +34,7 @@ SELECT COUNT(*) OVER () AS total,
     bounces.id,
     bounces.type,
     bounces.source,
+    bounces.channel,
     bounces.meta,
     bounces.created_at,
     bounces.subscriber_id,

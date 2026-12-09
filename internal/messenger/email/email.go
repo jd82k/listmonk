@@ -44,6 +44,10 @@ type Server struct {
 	// leave for other messages.
 	Reserve int `json:"reserve"`
 
+	// ReturnPath is the envelope sender of messages without a Return-Path
+	// header: the address of the server's bounce mailbox, if any.
+	ReturnPath string `json:"-"`
+
 	// Rest of the options are embedded directly from the smtppool lib.
 	// The JSON tag is for config unmarshal to work.
 	//lint:ignore SA5008 ,squash is needed by koanf/mapstructure config unmarshal.
@@ -158,6 +162,8 @@ func (e *Emailer) send(m models.Message) error {
 	if sender := em.Headers.Get(hdrReturnPath); sender != "" {
 		em.Sender = sender
 		em.Headers.Del(hdrReturnPath)
+	} else if e.srv.ReturnPath != "" {
+		em.Sender = e.srv.ReturnPath
 	}
 
 	// If the `Bcc` header is set, it should be set on the Envelope

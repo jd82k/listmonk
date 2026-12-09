@@ -178,23 +178,50 @@ func (a *App) GetSettings(c *echo.Context) error {
 func maskSettings(s *models.Settings) {
 	for i := range s.SMTP {
 		s.SMTP[i].Password = strings.Repeat(pwdMask, utf8.RuneCountInString(s.SMTP[i].Password))
-	}
-	for i := range s.BounceBoxes {
-		s.BounceBoxes[i].Password = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceBoxes[i].Password))
+		maskBounces(&s.SMTP[i].Bounces)
 	}
 	for i := range s.Messengers {
 		s.Messengers[i].Password = strings.Repeat(pwdMask, utf8.RuneCountInString(s.Messengers[i].Password))
+		maskBounces(&s.Messengers[i].Bounces)
 	}
 
 	s.UploadS3.AwsSecretAccessKey = strings.Repeat(pwdMask, utf8.RuneCountInString(s.UploadS3.AwsSecretAccessKey))
-	s.BounceSendgrid.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceSendgrid.Key))
-	s.BounceAzure.SharedSecret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceAzure.SharedSecret))
-	s.BouncePostmark.Password = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BouncePostmark.Password))
-	s.BounceForwardEmail.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceForwardEmail.Key))
-	s.BounceLettermint.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceLettermint.Key))
-	s.BounceResend.Key = strings.Repeat(pwdMask, utf8.RuneCountInString(s.BounceResend.Key))
 	s.SecurityCaptcha.HCaptcha.Secret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.SecurityCaptcha.HCaptcha.Secret))
 	s.OIDC.ClientSecret = strings.Repeat(pwdMask, utf8.RuneCountInString(s.OIDC.ClientSecret))
+}
+
+// maskBounces masks the secrets of a channel's bounce settings.
+func maskBounces(b *models.ChannelBounces) {
+	for _, v := range []*string{&b.Webhook.Key, &b.Webhook.Password, &b.Webhook.SharedSecret, &b.Mailbox.Password} {
+		*v = strings.Repeat(pwdMask, utf8.RuneCountInString(*v))
+	}
+}
+
+// prepareBounces tidies a channel's bounce settings and keeps the saved secrets
+// that were not sent: the frontend sends a secret only when it is changed. A
+// webhook secret is kept only for the same provider: it is not another's.
+func prepareBounces(set *models.ChannelBounces, cur *models.ChannelBounces) {
+	set.Mailbox.Host = strings.TrimSpace(set.Mailbox.Host)
+	set.Mailbox.ReturnPath = strings.TrimSpace(set.Mailbox.ReturnPath)
+	set.Webhook.TopicARNs = slices.DeleteFunc(set.Webhook.TopicARNs, func(v string) bool { return strings.TrimSpace(v) == "" })
+	for i, v := range set.Webhook.TopicARNs {
+		set.Webhook.TopicARNs[i] = strings.TrimSpace(v)
+	}
+	if cur == nil {
+		return
+	}
+	keep := []struct{ set, cur *string }{{&set.Mailbox.Password, &cur.Mailbox.Password}}
+	if set.Webhook.Provider == cur.Webhook.Provider {
+		keep = append(keep,
+			struct{ set, cur *string }{&set.Webhook.Key, &cur.Webhook.Key},
+			struct{ set, cur *string }{&set.Webhook.Password, &cur.Webhook.Password},
+			struct{ set, cur *string }{&set.Webhook.SharedSecret, &cur.Webhook.SharedSecret})
+	}
+	for _, v := range keep {
+		if *v.set == "" {
+			*v.set = *v.cur
+		}
+	}
 }
 
 // roleOption is a minimal role representation for the settings OIDC role dropdowns.
@@ -337,13 +364,16 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 
 		// If there's no password coming in from the frontend, copy the existing
 		// password by matching the UUID.
-		if s.Password == "" {
-			for _, c := range cur.SMTP {
-				if set.SMTP[i].UUID == c.UUID {
+		var saved *models.ChannelBounces
+		for j, c := range cur.SMTP {
+			if set.SMTP[i].UUID == c.UUID {
+				if s.Password == "" {
 					set.SMTP[i].Password = c.Password
 				}
+				saved = &cur.SMTP[j].Bounces
 			}
 		}
+		prepareBounces(&set.SMTP[i].Bounces, saved)
 
 		// Values of `from_addresses` are either an e-mail address or an FQDN.
 		// Duplicates across channels are allowed (they take turns).
@@ -353,31 +383,6 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 	// Always remove the trailing slash from the app root URL.
 	set.AppRootURL = strings.TrimRight(set.AppRootURL, "/")
 
-	// Bounce boxes.
-	for i, s := range set.BounceBoxes {
-		// Assign a UUID. The frontend only sends a password when the user explicitly
-		// changes the password. In other cases, the existing password in the DB
-		// is copied while updating the settings and the UUID is used to match
-		// the incoming array of blocks with the array in the DB.
-		if s.UUID == "" {
-			set.BounceBoxes[i].UUID = uuid.Must(uuid.NewV4()).String()
-		}
-
-		// Ensure the HOST is trimmed of any whitespace.
-		// This is a common mistake when copy-pasting SMTP settings.
-		set.BounceBoxes[i].Host = strings.TrimSpace(s.Host)
-
-		// If there's no password coming in from the frontend, copy the existing
-		// password by matching the UUID.
-		if s.Password == "" {
-			for _, c := range cur.BounceBoxes {
-				if s.UUID == c.UUID {
-					set.BounceBoxes[i].Password = c.Password
-				}
-			}
-		}
-	}
-
 	for i, m := range set.Messengers {
 		// UUID to keep track of password changes similar to the SMTP logic above.
 		set.Messengers[i].UUID = sanitizeUUID(m.UUID)
@@ -386,13 +391,16 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 			return err
 		}
 
-		if m.Password == "" {
-			for _, c := range cur.Messengers {
-				if set.Messengers[i].UUID == c.UUID {
+		var saved *models.ChannelBounces
+		for j, c := range cur.Messengers {
+			if set.Messengers[i].UUID == c.UUID {
+				if m.Password == "" {
 					set.Messengers[i].Password = c.Password
 				}
+				saved = &cur.Messengers[j].Bounces
 			}
 		}
+		prepareBounces(&set.Messengers[i].Bounces, saved)
 		set.Messengers[i].FromAddresses = normalizeFromAddresses(m.FromAddresses)
 	}
 
@@ -421,24 +429,6 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 	// S3 password?
 	if set.UploadS3.AwsSecretAccessKey == "" {
 		set.UploadS3.AwsSecretAccessKey = cur.UploadS3.AwsSecretAccessKey
-	}
-	if set.BounceSendgrid.Key == "" {
-		set.BounceSendgrid.Key = cur.BounceSendgrid.Key
-	}
-	if set.BounceAzure.SharedSecret == "" {
-		set.BounceAzure.SharedSecret = cur.BounceAzure.SharedSecret
-	}
-	if set.BouncePostmark.Password == "" {
-		set.BouncePostmark.Password = cur.BouncePostmark.Password
-	}
-	if set.BounceForwardEmail.Key == "" {
-		set.BounceForwardEmail.Key = cur.BounceForwardEmail.Key
-	}
-	if set.BounceLettermint.Key == "" {
-		set.BounceLettermint.Key = cur.BounceLettermint.Key
-	}
-	if set.BounceResend.Key == "" {
-		set.BounceResend.Key = cur.BounceResend.Key
 	}
 	if set.SecurityCaptcha.HCaptcha.Secret == "" {
 		set.SecurityCaptcha.HCaptcha.Secret = cur.SecurityCaptcha.HCaptcha.Secret
