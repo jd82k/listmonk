@@ -255,9 +255,9 @@ func validateSettings(s models.Settings) error {
 		}
 		on := b.Enabled && w.Provider != ""
 		switch w.Provider {
-		case "sendgrid", "forwardemail", "lettermint", "resend", "mailgun":
+		case "sendgrid", "forwardemail", "lettermint", "resend", "mailgun", "mailtrap":
 			text(w.Key, wp+"key", on)
-		case "postmark":
+		case "postmark", "mailjet":
 			text(w.Username, wp+"username", on)
 			text(w.Password, wp+"password", on)
 		case "azure":

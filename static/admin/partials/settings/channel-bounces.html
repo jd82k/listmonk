@@ -1,6 +1,6 @@
 {{ define "settings-channel-bounces" -}}
 {{- /* The bounce settings of a channel (SMTP server or messenger) as `item`. */ -}}
-<fieldset class="card" :disabled="!item.enabled" data-keywords="bounce webhook mailbox pop imap provider ses sendgrid postmark azure resend mailgun lettermint forwardemail">
+<fieldset class="card" :disabled="!item.enabled" data-keywords="bounce webhook mailbox pop imap provider ses sendgrid postmark azure resend mailgun mailjet mailtrap lettermint forwardemail">
 	<legend>{{ .L.T "globals.terms.bounces" }}</legend>
 	<label data-field>
 		<input type="checkbox" role="switch" x-model="item.bounces.enabled" />
@@ -19,6 +19,8 @@
 					<option value="sendgrid">SendGrid</option>
 					<option value="postmark">Postmark</option>
 					<option value="mailgun">Mailgun</option>
+					<option value="mailjet">Mailjet</option>
+					<option value="mailtrap">Mailtrap</option>
 					<option value="ses">Amazon SES</option>
 					<option value="azure">Azure ACS</option>
 					<option value="forwardemail">Forward Email</option>
@@ -39,28 +41,33 @@
 						<small class="text-danger" x-show="!form['bounce.webhooks_enabled']">{{ .L.T "settings.bounces.webhooksOffNote" }}</small>
 					</div>
 
-					<template x-if="['resend', 'sendgrid', 'forwardemail', 'lettermint', 'mailgun'].includes(item.bounces.webhook.provider)">
+					<template x-if="['resend', 'sendgrid', 'forwardemail', 'lettermint', 'mailgun', 'mailtrap'].includes(item.bounces.webhook.provider)">
 						<label data-field>
 							<span x-show="item.bounces.webhook.provider === 'resend'">{{ .L.T "settings.bounces.resendKey" }}</span>
 							<span x-show="item.bounces.webhook.provider === 'sendgrid'">{{ .L.T "settings.bounces.sendgridKey" }}</span>
 							<span x-show="item.bounces.webhook.provider === 'forwardemail'">{{ .L.T "settings.bounces.forwardemailKey" }}</span>
 							<span x-show="item.bounces.webhook.provider === 'lettermint'">{{ .L.T "settings.bounces.lettermintKey" }}</span>
 							<span x-show="item.bounces.webhook.provider === 'mailgun'">{{ .L.T "settings.bounces.mailgunKey" }}</span>
+							<span x-show="item.bounces.webhook.provider === 'mailtrap'">{{ .L.T "settings.bounces.mailtrapKey" }}</span>
 							<input type="password" maxlength="2000" required x-model="item.bounces.webhook.key" />
 							<small data-hint x-show="item.bounces.webhook.provider === 'mailgun'">{{ .L.T "settings.bounces.mailgunKeyHelp" }}</small>
+							<small data-hint x-show="item.bounces.webhook.provider === 'mailtrap'">{{ .L.T "settings.bounces.mailtrapKeyHelp" }}</small>
 							<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
 						</label>
 					</template>
 
-					<template x-if="item.bounces.webhook.provider === 'postmark'">
+					<template x-if="['postmark', 'mailjet'].includes(item.bounces.webhook.provider)">
 						<div>
 							<label data-field>
-								{{ .L.T "settings.bounces.postmarkUsername" }}
+								<span x-show="item.bounces.webhook.provider === 'postmark'">{{ .L.T "settings.bounces.postmarkUsername" }}</span>
+								<span x-show="item.bounces.webhook.provider === 'mailjet'">{{ .L.T "settings.bounces.mailjetUsername" }}</span>
 								<input maxlength="200" required x-model="item.bounces.webhook.username" />
-								<small data-hint>{{ .L.T "settings.bounces.postmarkUsernameHelp" }}</small>
+								<small data-hint x-show="item.bounces.webhook.provider === 'postmark'">{{ .L.T "settings.bounces.postmarkUsernameHelp" }}</small>
+								<small data-hint x-show="item.bounces.webhook.provider === 'mailjet'">{{ .L.T "settings.bounces.mailjetUsernameHelp" }}</small>
 							</label>
 							<label data-field>
-								{{ .L.T "settings.bounces.postmarkPassword" }}
+								<span x-show="item.bounces.webhook.provider === 'postmark'">{{ .L.T "settings.bounces.postmarkPassword" }}</span>
+								<span x-show="item.bounces.webhook.provider === 'mailjet'">{{ .L.T "settings.bounces.mailjetPassword" }}</span>
 								<input type="password" maxlength="200" required x-model="item.bounces.webhook.password" />
 								<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
 							</label>
