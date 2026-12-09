@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +53,7 @@ import (
 	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/internal/messenger/postback"
 	"github.com/knadh/listmonk/internal/notifs"
+	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/internal/subimporter"
 	"github.com/knadh/listmonk/internal/urlsign"
 	"github.com/knadh/listmonk/models"
@@ -764,11 +766,34 @@ func initImporter(q *models.Queries, db *sqlx.DB, core *core.Core, i *i18n.I18n,
 		}, db.DB, i)
 }
 
-// initSMTPMessenger initializes the combined and individual SMTP messengers.
-func initSMTPMessengers() []manager.Messenger {
+// smtpUsageStore keeps the SMTP servers' per-minute sending counts in the DB.
+type smtpUsageStore struct {
+	q *models.Queries
+}
+
+func (s smtpUsageStore) GetUsage(server string, since time.Time) ([]sendlimit.Usage, error) {
+	var out []sendlimit.Usage
+	err := s.q.GetSMTPUsage.Select(&out, server, since)
+	return out, err
+}
+
+func (s smtpUsageStore) AddUsage(server string, minute time.Time, count int) error {
+	_, err := s.q.AddSMTPUsage.Exec(server, minute, count)
+	return err
+}
+
+func (s smtpUsageStore) PruneUsage(before time.Time) error {
+	_, err := s.q.PruneSMTPUsage.Exec(before)
+	return err
+}
+
+// initSMTPMessenger initializes the combined and individual SMTP messengers, and
+// the sending counts their servers share.
+func initSMTPMessengers() ([]manager.Messenger, *sendlimit.Registry) {
 	var (
 		servers = []email.Server{}
 		out     = []manager.Messenger{}
+		limits  = sendlimit.New(smtpUsageStore{q: queries}, lo)
 	)
 
 	// Load the config for multiple SMTP servers.
@@ -795,7 +820,7 @@ func initSMTPMessengers() []manager.Messenger {
 		// If the server has a name, initialize it as a standalone e-mail messenger
 		// allowing campaigns to select individual SMTPs. In the UI and config, it'll appear as `email / $name`.
 		if s.Name != "" {
-			msgr, err := email.New(s.Name, s)
+			msgr, err := email.NewWithLimits(s.Name, limits, s)
 			if err != nil {
 				lo.Fatalf("error initializing e-mail messenger: %v", err)
 			}
@@ -805,10 +830,19 @@ func initSMTPMessengers() []manager.Messenger {
 
 	if len(servers) == 0 {
 		lo.Println("warning: no SMTP servers available for the default email messenger")
+	} else {
+		// Messages of a kind no server is used for go through all of them.
+		for _, kind := range []string{sendlimit.UseCampaigns, sendlimit.UseSystem} {
+			if !slices.ContainsFunc(servers, func(s email.Server) bool {
+				return len(s.UseFor) == 0 || slices.Contains(s.UseFor, kind)
+			}) {
+				lo.Printf("warning: no default SMTP server is used for %s messages. they are sent through all of them", kind)
+			}
+		}
 	}
 
 	// Initialize the 'email' messenger with the default SMTP servers.
-	msgr, err := email.New(email.MessengerName, servers...)
+	msgr, err := email.NewWithLimits(email.MessengerName, limits, servers...)
 	if err != nil {
 		lo.Fatalf("error initializing e-mail messenger: %v", err)
 	}
@@ -816,7 +850,10 @@ func initSMTPMessengers() []manager.Messenger {
 	// Prepend the default "email" messenger before the named servers.
 	out = append([]manager.Messenger{msgr}, out...)
 
-	return out
+	// Delete the counts no limit needs any more.
+	limits.Prune()
+
+	return out, limits
 }
 
 // initPostbackMessengers initializes and returns all the enabled

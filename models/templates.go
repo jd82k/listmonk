@@ -79,6 +79,10 @@ type CampaignStats struct {
 	UpdatedAt null.Time `db:"updated_at" json:"updated_at"`
 	Rate      int       `json:"rate"`
 	NetRate   int       `json:"net_rate"`
+
+	// WaitingUntil is when a campaign waiting for its SMTP servers' sending limits
+	// is expected to go on.
+	WaitingUntil *time.Time `json:"waiting_until"`
 }
 
 // AnalyticsItem is the minimal campaign or list metadata used by analytics.

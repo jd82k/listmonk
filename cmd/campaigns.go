@@ -747,6 +747,9 @@ func (a *App) GetRunningCampaignStats(c *echo.Context) error {
 		c.Sent = max(c.Sent, stats.Sent)
 		out[i].Sent = c.Sent
 		out[i].Rate = stats.SendRate
+		if !stats.WaitingUntil.IsZero() {
+			out[i].WaitingUntil = &stats.WaitingUntil
+		}
 
 		if c.Started.Valid && c.UpdatedAt.Valid {
 			diff := max(int(c.UpdatedAt.Time.Sub(c.Started.Time).Minutes()), 1)

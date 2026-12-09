@@ -1,5 +1,5 @@
 {{ define "settings-smtp" -}}
-<div class="mb-6 settings-items mail-servers" data-keywords="smtp mail server outgoing email sending host port tls authentication login relay gmail ses sendgrid mailgun postmark from headers retries">
+<div class="mb-6 settings-items mail-servers" data-keywords="smtp mail server outgoing email sending host port tls authentication login relay gmail ses sendgrid mailgun postmark from headers retries limits quota priority daily campaigns system transactional">
 	<template x-for="(item, n) in form.smtp" :key="n">
 		<details class="repeat-block" :open="item.open" @toggle="setOpen('smtp', n, $event.target.open)">
 			<summary>
@@ -181,6 +181,42 @@
 							<input type="checkbox" role="switch" x-model="item.exclude_from_default" :disabled="!item.name" x-effect="if (!item.name) item.exclude_from_default = false" />
 							{{ .L.T "settings.smtp.excludeFromDefault" }}
 							<small data-hint>{{ .L.T "settings.smtp.excludeFromDefaultHelp" }}</small>
+						</label>
+					</fieldset>
+
+					<fieldset class="card" :disabled="!item.enabled">
+						<legend>{{ .L.T "settings.smtp.sending" }}</legend>
+						<div data-field>
+							<label>{{ .L.T "settings.smtp.useFor" }}</label>
+							<div class="hstack gap-6">
+								<label><input type="checkbox" value="campaigns" x-model="item.use_for" /> {{ .L.T "globals.terms.campaigns" }}</label>
+								<label><input type="checkbox" value="system" x-model="item.use_for" /> {{ .L.T "settings.smtp.systemEmails" }}</label>
+							</div>
+							<small data-hint>{{ .L.T "settings.smtp.useForHelp" }}</small>
+						</div>
+						<label data-field>
+							{{ .L.T "settings.smtp.priority" }}
+							<input type="number" min="0" max="1000" placeholder="1" x-model.number="item.priority" />
+							<small data-hint>{{ .L.T "settings.smtp.priorityHelp" }}</small>
+						</label>
+						<div data-field>
+							<label>{{ .L.T "settings.smtp.limits" }}</label>
+							<template x-for="(l, j) in item.limits" :key="j">
+								<div class="hstack gap-2 mb-2">
+									<input type="number" min="1" placeholder="100" :aria-label="'{{ .L.T "settings.smtp.limitCount" }}'" x-model.number="l.count" style="max-width: 9rem" />
+									<span class="text-light">{{ .L.T "settings.smtp.limitPer" }}</span>
+									<input maxlength="10" placeholder="24h" :aria-label="'{{ .L.T "settings.smtp.limitDuration" }}'" x-model="l.duration" style="max-width: 7rem" />
+									<small class="text-light" x-text="smtpUsageText(item, j)"></small>
+									<button type="button" class="outline small" data-variant="danger" @click.prevent="item.limits.splice(j, 1)" :aria-label="'{{ .L.T "globals.buttons.delete" }}'">{{ Icon "trash-2" }}</button>
+								</div>
+							</template>
+							<p class="mb-0" x-show="item.limits.length < 10"><a href="#" @click.prevent="item.limits.push({ count: null, duration: '' })">{{ Icon "plus" }} {{ .L.T "settings.smtp.addLimit" }}</a></p>
+							<small data-hint>{{ .L.T "settings.smtp.limitsHelp" }}</small>
+						</div>
+						<label data-field x-show="item.use_for.length === 2 && item.limits.length > 0">
+							{{ .L.T "settings.smtp.reserve" }}
+							<input type="number" min="0" placeholder="0" x-model.number="item.reserve" />
+							<small data-hint>{{ .L.T "settings.smtp.reserveHelp" }}</small>
 						</label>
 					</fieldset>
 

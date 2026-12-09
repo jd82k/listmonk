@@ -86,10 +86,27 @@ type Messenger interface {
 	Close() error
 }
 
+// Limiter is a Messenger whose servers have sending limits. Before a campaign
+// message is queued, a sending slot is held for it, and the campaign waits while
+// every server is at its limits.
+type Limiter interface {
+	// HoldCampaign holds a slot for a campaign message from an address, or returns
+	// how long until one may be held. It returns neither when the message is to be
+	// pushed without one.
+	HoldCampaign(from string) (hold any, wait time.Duration)
+
+	// ReleaseHold gives back a held slot whose message is not pushed.
+	ReleaseHold(hold any)
+}
+
 // CampStats contains campaign stats like per minute send rate.
 type CampStats struct {
 	SendRate int
 	Sent     int
+
+	// WaitingUntil is when the campaign, waiting for its messenger's sending
+	// limits, is expected to go on. Zero if it is not waiting.
+	WaitingUntil time.Time
 }
 
 // Manager handles the scheduling, processing, and queuing of campaigns
@@ -146,6 +163,9 @@ type CampaignMessage struct {
 	unsubURL   string
 	linkExpiry time.Time
 	headers    models.Headers
+
+	// hold is the sending slot held for the message (see Limiter).
+	hold any
 
 	pipe *pipe
 }
@@ -293,6 +313,9 @@ func (m *Manager) GetCampaignStats(id int) CampStats {
 	if c, ok := m.pipes[id]; ok {
 		stats.SendRate = int(c.rate.Rate())
 		stats.Sent = int(c.totalSent.Load())
+		if w := c.waitingUntil.Load(); w > 0 {
+			stats.WaitingUntil = time.Unix(w, 0)
+		}
 	}
 	m.pipesMut.Unlock()
 
@@ -545,6 +568,8 @@ func (m *Manager) worker() {
 
 			// If the campaign has ended or stopped, ignore the message.
 			if msg.pipe != nil && msg.pipe.stopped.Load() {
+				m.releaseHold(msg)
+
 				// Reduce the message counter on the pipe.
 				msg.pipe.wg.Done()
 				continue
@@ -568,6 +593,7 @@ func (m *Manager) worker() {
 				Subscriber:  msg.Subscriber,
 				Campaign:    msg.Campaign,
 				Attachments: msg.Campaign.Attachments,
+				SendHold:    msg.hold,
 			}
 
 			h := textproto.MIMEHeader{}
@@ -627,6 +653,16 @@ func (m *Manager) worker() {
 				m.log.Printf("error sending message '%s': %v", msg.Subject, err)
 			}
 		}
+	}
+}
+
+// releaseHold gives back the sending slot held for a campaign message that is not pushed.
+func (m *Manager) releaseHold(msg CampaignMessage) {
+	if msg.hold == nil {
+		return
+	}
+	if l, ok := m.messengers[msg.Campaign.Messenger].(Limiter); ok {
+		l.ReleaseHold(msg.hold)
 	}
 }
 
