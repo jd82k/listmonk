@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -179,6 +180,8 @@ type Registry struct {
 	flushMu  sync.Mutex // one Flush at a time
 	stop     chan struct{}
 	stopOnce sync.Once
+	running  atomic.Bool   // Run has started
+	done     chan struct{} // closed when Run returns
 
 	store     Store
 	log       *log.Logger
@@ -192,6 +195,7 @@ func New(store Store, lo *log.Logger) *Registry {
 		servers: make(map[string]*server),
 		pending: make(map[usageKey]int),
 		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
 		store:   store,
 		log:     lo,
 		now:     time.Now,
@@ -252,6 +256,7 @@ func (r *Registry) Register(id string, cfg Config) error {
 	// Registered before (the same server in another messenger): keep its counts.
 	if old, ok := r.servers[id]; ok {
 		s.buckets, s.lastUsed, s.coolUntil, s.held = old.buckets, old.lastUsed, old.coolUntil, old.held
+		s.systemWaiting = old.systemWaiting
 		r.servers[id] = s
 		s.recount()
 		return nil
@@ -316,17 +321,24 @@ func (r *Registry) Prune() {
 // in the last minute come last. If none is within its limits, it returns how long
 // until the first one is, or 0 if none of them ever will be.
 func (r *Registry) Pick(ids []string, kind Kind, skip map[string]bool) (*Hold, time.Duration) {
-	return r.pick(ids, kind, skip, false)
+	return r.pick(ids, kind, skip, false, false)
+}
+
+// PickGivingWay is Pick for a campaign message that gives way to system messages
+// waiting for room: a server with one waiting and a limit shorter than a minute
+// counts as full for a second.
+func (r *Registry) PickGivingWay(ids []string, kind Kind, skip map[string]bool) (*Hold, time.Duration) {
+	return r.pick(ids, kind, skip, false, kind == Campaign)
 }
 
 // HoldFor takes a slot for a campaign message that is queued to be sent later,
 // on the first server, in Pick's order, with room in its limits of a minute or
 // longer. Its shorter limits are checked when it is sent: Start.
 func (r *Registry) HoldFor(ids []string, kind Kind) (*Hold, time.Duration) {
-	return r.pick(ids, kind, nil, true)
+	return r.pick(ids, kind, nil, true, false)
 }
 
-func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold bool) (*Hold, time.Duration) {
+func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold, giveWay bool) (*Hold, time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -352,7 +364,7 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold bool
 		if never {
 			continue
 		}
-		if w == 0 && kind == Campaign && !hold && s.systemWaiting > 0 && s.hasShort() {
+		if w == 0 && giveWay && s.systemWaiting > 0 && s.hasShort() {
 			w = time.Second
 		}
 		if w > 0 {
@@ -468,6 +480,10 @@ func (r *Registry) Sent(h *Hold) {
 // Run writes the counts of sent messages to the store every FlushEvery, and
 // deletes old ones every hour. It blocks until Stop.
 func (r *Registry) Run() {
+	if !r.running.CompareAndSwap(false, true) {
+		return
+	}
+	defer close(r.done)
 	t := time.NewTicker(FlushEvery)
 	defer t.Stop()
 	for {
@@ -480,9 +496,12 @@ func (r *Registry) Run() {
 	}
 }
 
-// Stop ends Run and writes the counts not written yet.
+// Stop ends Run, waiting for it, and writes the counts not written yet.
 func (r *Registry) Stop() {
 	r.stopOnce.Do(func() { close(r.stop) })
+	if r.running.Load() {
+		<-r.done
+	}
 	r.Flush()
 }
 
