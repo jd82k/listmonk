@@ -38,6 +38,9 @@ type sending struct {
 	// or "" if the setting names no route that exists.
 	transactional string
 	campaigns     string
+
+	// systemBroken is true if system e-mails have no channel to go through.
+	systemBroken bool
 }
 
 // channelID returns the key of a channel's sending counts: its UUID, or for one
@@ -174,15 +177,19 @@ func initSending(ko *koanf.Koanf) *sending {
 	target := func(key string) *route.Route {
 		r := targets[ko.String(key)]
 		if r == nil {
-			lo.Printf("error: %s names no sending group or enabled channel. choose one in Settings -> Sending", key)
+			lo.Printf("error: %s names no sending group or enabled channel. choose one in Settings -> Sending groups", key)
 		}
 		return r
 	}
 	if r := target("sending.system"); r != nil {
 		s.system = r
+		if len(r.Channels()) == 0 {
+			lo.Printf("error: system e-mails cannot be sent: %s has no enabled channels. choose another in Settings -> Sending groups", r.Name())
+		}
 	} else {
 		s.system = route.New("", s.limits, nil)
 	}
+	s.systemBroken = len(s.system.Channels()) == 0
 	if r := target("sending.transactional"); r != nil {
 		s.transactional = r.Name()
 	}

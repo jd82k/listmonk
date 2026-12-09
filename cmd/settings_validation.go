@@ -328,12 +328,14 @@ func validateSettings(s models.Settings) error {
 
 	// Sending groups, and what system e-mails and transactional messages go
 	// through and new campaigns start with: a group or a channel.
-	targets := map[string]bool{}
+	targets, enabled := map[string]bool{}, map[string]bool{}
 	for _, v := range s.SMTP {
 		targets[v.UUID] = true
+		enabled[v.UUID] = v.Enabled
 	}
 	for _, v := range s.Messengers {
 		targets[v.UUID] = true
+		enabled[v.UUID] = v.Enabled
 	}
 	for i, v := range s.SendingGroups {
 		p := fmt.Sprintf("sending.groups[%d].", i)
@@ -345,13 +347,23 @@ func validateSettings(s models.Settings) error {
 	}
 	for _, v := range s.SendingGroups {
 		targets[v.UUID] = true
+		for _, m := range v.Members {
+			enabled[v.UUID] = enabled[v.UUID] || enabled[m]
+		}
 	}
-	for key, v := range map[string]string{
-		"sending.system":        s.SendingSystem,
-		"sending.transactional": s.SendingTransactional,
-		"sending.campaigns":     s.SendingCampaigns,
+	for _, c := range []struct{ key, v string }{
+		{"sending.system", s.SendingSystem},
+		{"sending.transactional", s.SendingTransactional},
+		{"sending.campaigns", s.SendingCampaigns},
 	} {
-		check(v != "" && targets[v], key, "must be a sending group, SMTP server or messenger")
+		key, v := c.key, c.v
+		if v == "" || !targets[v] {
+			check(false, key, "must be a sending group, SMTP server or messenger")
+			continue
+		}
+		// Nothing could be sent: e.g. the last enabled channel of the group
+		// that system e-mails go through is disabled or deleted.
+		check(enabled[v], key, "must be an enabled SMTP server or messenger, or a group with one enabled")
 	}
 
 	// Bounces.

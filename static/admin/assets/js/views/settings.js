@@ -324,6 +324,14 @@ function component(settings, userRoles, listRoles) {
       return `${c.name || '…'} (${kind}${off})`;
     },
 
+    // Whether a group or channel chosen by UUID has an enabled channel, and
+    // whether it has a messenger.
+    targetInfo(uuid) {
+      const g = this.form['sending.groups'].find((x) => x.uuid === uuid);
+      const chans = this.sendingChannels.filter((c) => (g ? g.members.includes(c.uuid) : c.uuid === uuid));
+      return { enabled: chans.some((c) => c.enabled), messenger: chans.some((c) => c.enabled && c.type === 'messenger') };
+    },
+
     groupSummary(g) {
       const names = this.sendingChannels.filter((c) => g.members.includes(c.uuid)).map((c) => c.name);
       return names.length ? names.join(', ') : i18n.t('settings.sending.noMembers');

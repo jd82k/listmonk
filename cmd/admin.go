@@ -37,6 +37,7 @@ type serverConfig struct {
 	Update        *AppUpdate      `json:"update"`
 	NeedsRestart  bool            `json:"needs_restart"`
 	HasLegacyUser bool            `json:"has_legacy_user"`
+	SystemBroken  bool            `json:"system_emails_broken"`
 	Version       string          `json:"version"`
 }
 
@@ -54,6 +55,7 @@ func (a *App) makeServerConfig() (serverConfig, error) {
 		Lang:          a.cfg.Lang,
 		Permissions:   a.cfg.PermissionsRaw,
 		HasLegacyUser: a.cfg.HasLegacyUser,
+		SystemBroken:  a.sending.systemBroken,
 		Privacy: struct {
 			DisableTracking    bool `json:"disable_tracking"`
 			IndividualTracking bool `json:"individual_tracking"`
