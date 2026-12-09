@@ -25,6 +25,10 @@ type pipe struct {
 	stopped    atomic.Bool
 	withErrors atomic.Bool
 
+	// waitingUntil is when the campaign, waiting for its messenger's sending
+	// limits, is expected to go on (unix seconds), or 0.
+	waitingUntil atomic.Int64
+
 	lastFetched int
 	pending     map[int]struct{}
 	pendingMut  sync.Mutex
@@ -135,6 +139,15 @@ func (p *pipe) NextSubscribers() (bool, error) {
 			continue
 		}
 
+		// Hold a sending slot for the message, waiting while the messenger's
+		// servers are at their sending limits.
+		if !p.holdSlot(&msg) {
+			// Stopped while waiting. The subscriber stays pending, so that
+			// the campaign starts from it when resumed.
+			p.wg.Done()
+			return false, nil
+		}
+
 		// Push the message to the queue while blocking and waiting until
 		// the queue is drained.
 		p.m.campMsgQ <- msg
@@ -167,6 +180,43 @@ func (p *pipe) NextSubscribers() (bool, error) {
 	}
 
 	return true, nil
+}
+
+// holdSlot holds a sending slot for a message on a messenger with sending limits,
+// waiting as long as it takes. It returns false if the campaign is stopped
+// while waiting.
+func (p *pipe) holdSlot(msg *CampaignMessage) bool {
+	l, ok := p.m.messengers[p.camp.Messenger].(Limiter)
+	if !ok {
+		return true
+	}
+
+	var logged time.Time
+	for {
+		hold, wait := l.HoldCampaign(msg.from)
+		if hold != nil || wait <= 0 {
+			msg.hold = hold
+			p.waitingUntil.Store(0)
+			return true
+		}
+
+		until := time.Now().Add(wait)
+		p.waitingUntil.Store(until.Unix())
+
+		// Log once at the start of a wait, and then at most every hour.
+		if time.Since(logged) > time.Hour {
+			logged = time.Now()
+			p.m.log.Printf("campaign (%s): every SMTP server is at its sending limits. waiting until %s (%s)",
+				p.camp.Name, until.Format(time.RFC822Z), wait.Round(time.Second))
+		}
+
+		// Sleep in short steps so that a pause or cancel takes effect.
+		time.Sleep(min(wait, time.Second))
+		if p.stopped.Load() {
+			p.waitingUntil.Store(0)
+			return false
+		}
+	}
 }
 
 // OnError keeps track of the number of errors that occur while sending messages

@@ -1,0 +1,312 @@
+package sendlimit
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time       { return c.t }
+func (c *clock) add(d time.Duration)  { c.t = c.t.Add(d) }
+func newClock() *clock                { return &clock{t: time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)} }
+func lim(count int, dur string) Limit { return Limit{Count: count, Duration: dur} }
+func ids(s ...string) []string        { return s }
+
+type memStore struct {
+	rows   map[string]map[time.Time]int
+	pruned time.Time
+}
+
+func newMemStore() *memStore { return &memStore{rows: map[string]map[time.Time]int{}} }
+
+func (m *memStore) GetUsage(server string, since time.Time) ([]Usage, error) {
+	var out []Usage
+	for min, n := range m.rows[server] {
+		if !min.Before(since) {
+			out = append(out, Usage{Server: server, Minute: min, Count: n})
+		}
+	}
+	// Ordered by minute, as the query does.
+	for i := range out {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].Minute.Before(out[i].Minute) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) AddUsage(server string, minute time.Time, count int) error {
+	if m.rows[server] == nil {
+		m.rows[server] = map[time.Time]int{}
+	}
+	m.rows[server][minute] += count
+	return nil
+}
+
+func (m *memStore) PruneUsage(before time.Time) error {
+	m.pruned = before
+	for _, rows := range m.rows {
+		for min := range rows {
+			if min.Before(before) {
+				delete(rows, min)
+			}
+		}
+	}
+	return nil
+}
+
+func newReg(t *testing.T, store Store, c *clock, cfgs map[string]Config) *Registry {
+	t.Helper()
+	r := New(store, nil)
+	r.now = c.now
+	for id, cfg := range cfgs {
+		if err := r.Register(id, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+// send picks a server and records the send, failing the test if none is free.
+func send(t *testing.T, r *Registry, kind Kind, servers ...string) string {
+	t.Helper()
+	h, wait := r.Pick(servers, kind, nil)
+	if h == nil {
+		t.Fatalf("no server free, wait %v", wait)
+	}
+	r.Sent(h)
+	return h.Server()
+}
+
+func TestParseDuration(t *testing.T) {
+	for in, want := range map[string]time.Duration{"1s": time.Second, "24h": 24 * time.Hour, "30d": 30 * 24 * time.Hour, " 2d ": 48 * time.Hour} {
+		if got, err := ParseDuration(in); err != nil || got != want {
+			t.Errorf("ParseDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "d", "1.5d", "abc"} {
+		if _, err := ParseDuration(in); err == nil {
+			t.Errorf("ParseDuration(%q): want an error", in)
+		}
+	}
+}
+
+func TestValidateLimit(t *testing.T) {
+	for _, l := range []Limit{lim(1, "1s"), lim(100, "24h"), lim(3000, "30d"), lim(5, "366d")} {
+		if err := ValidateLimit(l); err != nil {
+			t.Errorf("%v: %v", l, err)
+		}
+	}
+	for _, l := range []Limit{lim(0, "1s"), lim(1, "500ms"), lim(1, "367d"), lim(1, "1.5s"), lim(1, "")} {
+		if err := ValidateLimit(l); err == nil {
+			t.Errorf("%v: want an error", l)
+		}
+	}
+}
+
+func TestLimitAndWait(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(3, "1m")}}})
+
+	for range 3 {
+		send(t, r, Campaign, "a")
+		c.add(10 * time.Second)
+	}
+	// Sent at 0s, 10s, 20s; now 30s. The first leaves the window at 60s.
+	h, wait := r.Pick(ids("a"), Campaign, nil)
+	if h != nil || wait != 30*time.Second {
+		t.Fatalf("got %v, wait %v; want none for 30s", h, wait)
+	}
+
+	c.add(30 * time.Second)
+	send(t, r, Campaign, "a")
+}
+
+func TestPerSecondLimit(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(2, "1s")}}})
+	send(t, r, System, "a")
+	send(t, r, System, "a")
+	if h, wait := r.Pick(ids("a"), System, nil); h != nil || wait != time.Second {
+		t.Fatalf("got %v, wait %v; want none for 1s", h, wait)
+	}
+	c.add(time.Second)
+	send(t, r, System, "a")
+}
+
+func TestPriorityThenRoundRobin(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{
+		"free1": {Limits: []Limit{lim(2, "24h")}, Priority: 1},
+		"free2": {Limits: []Limit{lim(2, "24h")}, Priority: 1},
+		"paid":  {Priority: 2},
+	})
+
+	var got []string
+	for range 6 {
+		got = append(got, send(t, r, Campaign, "paid", "free1", "free2"))
+		c.add(time.Millisecond)
+	}
+	// The two free servers take turns until both are full, then the paid one is used.
+	for i := 0; i < 4; i++ {
+		if !strings.HasPrefix(got[i], "free") || (i > 0 && got[i] == got[i-1]) {
+			t.Fatalf("got %v, want the free servers in turn first", got)
+		}
+	}
+	if got[4] != "paid" || got[5] != "paid" {
+		t.Fatalf("got %v, want the paid server last", got)
+	}
+}
+
+func TestReserveForSystem(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(10, "1s"), lim(5, "24h")}, Reserve: 2, Both: true}})
+
+	for range 3 {
+		send(t, r, Campaign, "a")
+		c.add(time.Second)
+	}
+	if h, _ := r.Pick(ids("a"), Campaign, nil); h != nil {
+		t.Fatal("a campaign took a slot kept for system messages")
+	}
+	send(t, r, System, "a")
+	send(t, r, System, "a")
+	if h, _ := r.Pick(ids("a"), System, nil); h != nil {
+		t.Fatal("a system message went over the limit")
+	}
+
+	// The reserve does not apply to a server used for one kind only, nor to limits under a minute.
+	r2 := newReg(t, nil, c, map[string]Config{"b": {Limits: []Limit{lim(2, "1s")}, Reserve: 2, Both: true}})
+	send(t, r2, Campaign, "b")
+}
+
+func TestReserveTakingAllNeverWaits(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(5, "24h")}, Reserve: 5, Both: true}})
+	if h, wait := r.Pick(ids("a"), Campaign, nil); h != nil || wait != 0 {
+		t.Fatalf("got %v, wait %v; want none and no wait", h, wait)
+	}
+}
+
+func TestReleaseAndSkip(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(1, "24h")}}, "b": {}})
+
+	h, _ := r.Pick(ids("a"), Campaign, nil)
+	r.Release(h)
+	r.Release(h) // A second release changes nothing.
+	send(t, r, Campaign, "a")
+
+	if h, _ := r.Pick(ids("a", "b"), Campaign, map[string]bool{"b": true}); h != nil {
+		t.Fatal("picked a full or skipped server")
+	}
+}
+
+func TestFailedServerComesLast(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Priority: 1}, "b": {Priority: 2}})
+
+	r.Failed("a")
+	if got := send(t, r, System, "a", "b"); got != "b" {
+		t.Fatalf("got %s, want b while a cools down", got)
+	}
+	// Alone, a failed server is still used.
+	if got := send(t, r, System, "a"); got != "a" {
+		t.Fatalf("got %s, want a", got)
+	}
+	c.add(cooldown)
+	if got := send(t, r, System, "a", "b"); got != "a" {
+		t.Fatalf("got %s, want a after the cooldown", got)
+	}
+}
+
+func TestCountsSurviveRestart(t *testing.T) {
+	c := newClock()
+	st := newMemStore()
+	cfg := map[string]Config{"a": {Limits: []Limit{lim(3, "24h"), lim(10, "1s")}}}
+
+	r := newReg(t, st, c, cfg)
+	send(t, r, Campaign, "a")
+	c.add(2 * time.Minute)
+	send(t, r, Campaign, "a")
+	send(t, r, Campaign, "a")
+
+	// A held but unsent slot is not stored.
+	c.add(time.Hour)
+	r = newReg(t, st, c, cfg)
+	if h, wait := r.Pick(ids("a"), Campaign, nil); h != nil {
+		t.Fatal("the counts were lost on restart")
+	} else if want := 24*time.Hour - time.Hour - 2*time.Minute + 59*time.Second; wait != want {
+		// The first send's minute is counted at its end: it leaves 59s later than it was sent.
+		t.Fatalf("wait %v, want %v", wait, want)
+	}
+	if u := r.Usage("a"); len(u) != 2 || u[0].Used != 3 || u[1].Used != 0 {
+		t.Fatalf("usage %+v", u)
+	}
+
+	c.add(23 * time.Hour)
+	send(t, r, Campaign, "a")
+}
+
+func TestRestartInTheSameMinute(t *testing.T) {
+	c := newClock()
+	c.add(10 * time.Second)
+	st := newMemStore()
+	cfg := map[string]Config{"a": {Limits: []Limit{lim(100, "24h"), lim(1, "1s")}}}
+
+	r := newReg(t, st, c, cfg)
+	send(t, r, System, "a")
+
+	// The minute's count is not placed in the future, which would hold the 1s limit for the rest of the minute.
+	c.add(time.Second)
+	r = newReg(t, st, c, cfg)
+	c.add(time.Second)
+	send(t, r, System, "a")
+}
+
+func TestPrune(t *testing.T) {
+	c := newClock()
+	st := newMemStore()
+	r := newReg(t, st, c, map[string]Config{"a": {Limits: []Limit{lim(3, "24h")}}, "b": {Limits: []Limit{lim(3, "1s")}}})
+	r.Prune()
+	if want := c.t.Add(-keepAtLeast - time.Minute); !st.pruned.Equal(want) {
+		t.Fatalf("pruned before %v, want a month back: %v", st.pruned, want)
+	}
+
+	r = newReg(t, st, c, map[string]Config{"a": {Limits: []Limit{lim(3, "60d")}}})
+	r.Prune()
+	if want := c.t.Add(-60*24*time.Hour - time.Minute); !st.pruned.Equal(want) {
+		t.Fatalf("pruned before %v, want %v", st.pruned, want)
+	}
+}
+
+func TestNoLimitsNeverWaits(t *testing.T) {
+	c := newClock()
+	r := newReg(t, newMemStore(), c, map[string]Config{"a": {}})
+	for range 1000 {
+		send(t, r, Campaign, "a")
+	}
+	if h, wait := r.Pick(ids("unknown"), Campaign, nil); h != nil || wait != 0 {
+		t.Fatalf("got %v, wait %v for an unknown server", h, wait)
+	}
+}
+
+func TestOldBucketsAreForgotten(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(1000, "1m")}}})
+	for range 5000 {
+		send(t, r, Campaign, "a")
+		c.add(time.Second)
+	}
+	if n := len(r.servers["a"].buckets); n > 130 {
+		t.Fatalf("%d buckets kept for a one-minute limit", n)
+	}
+	// One a second, the last a second ago: 59 in the last minute.
+	if u := r.Usage("a"); u[0].Used != 59 {
+		t.Fatalf("used %d in the last minute, want 59", u[0].Used)
+	}
+}

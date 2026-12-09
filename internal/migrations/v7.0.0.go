@@ -129,6 +129,19 @@ func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger
 		return err
 	}
 
+	// Messages each SMTP server sent per minute, for its sending limits.
+	if _, err := db.Exec(`
+        CREATE TABLE IF NOT EXISTS smtp_usage (
+            server     TEXT NOT NULL,
+            minute     TIMESTAMP WITH TIME ZONE NOT NULL,
+            count      INT NOT NULL DEFAULT 0,
+            PRIMARY KEY (server, minute)
+        );
+        CREATE INDEX IF NOT EXISTS idx_smtp_usage_minute ON smtp_usage(minute);
+	`); err != nil {
+		return err
+	}
+
 	// Media tags field.
 	if _, err := db.Exec(`
         ALTER TABLE media ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';

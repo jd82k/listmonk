@@ -3,12 +3,15 @@ package email
 import (
 	"crypto/tls"
 	"fmt"
-	"math/rand"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/internal/utils"
 	"github.com/knadh/listmonk/models"
 	"github.com/knadh/smtppool/v2"
@@ -21,6 +24,10 @@ const (
 	hdrBcc        = "Bcc"
 	hdrCc         = "Cc"
 	hdrMessageID  = "Message-Id"
+
+	// maxPushWait is the longest a message waits in Push for a server's short
+	// limit (eg: 10 a second) to let it through.
+	maxPushWait = 5 * time.Second
 )
 
 // Server represents an SMTP server's credentials.
@@ -34,6 +41,21 @@ type Server struct {
 	TLSSkipVerify bool              `json:"tls_skip_verify"`
 	EmailHeaders  map[string]string `json:"email_headers"`
 	FromAddresses []string          `json:"from_addresses"`
+	UUID          string            `json:"uuid"`
+
+	// UseFor is the kinds of messages the server sends in the default messenger:
+	// sendlimit.UseCampaigns, sendlimit.UseSystem. Empty is both.
+	UseFor []string `json:"use_for"`
+
+	// Priority orders the servers: lower ones are used first.
+	Priority int `json:"priority"`
+
+	// Limits are the server's sending limits, eg: 100 in 24h.
+	Limits []sendlimit.Limit `json:"limits"`
+
+	// Reserve is how many messages of each limit of a minute or longer campaigns
+	// leave for system messages, on a server used for both.
+	Reserve int `json:"reserve"`
 
 	// Rest of the options are embedded directly from the smtppool lib.
 	// The JSON tag is for config unmarshal to work.
@@ -41,6 +63,30 @@ type Server struct {
 	smtppool.Opt `json:",squash"`
 
 	pool *smtppool.Pool
+	id   string
+}
+
+// usedFor reports whether the server sends messages of a kind in the default messenger.
+func (s *Server) usedFor(kind sendlimit.Kind) bool {
+	if len(s.UseFor) == 0 {
+		return true
+	}
+	if kind == sendlimit.Campaign {
+		return slices.Contains(s.UseFor, sendlimit.UseCampaigns)
+	}
+	return slices.Contains(s.UseFor, sendlimit.UseSystem)
+}
+
+// ServerID returns the ID a server's sending counts are kept under: its UUID,
+// or for a server that has none (from a config file), its name or address.
+func ServerID(s Server) string {
+	switch {
+	case s.UUID != "":
+		return s.UUID
+	case s.Name != "":
+		return s.Name
+	}
+	return s.Username + "@" + s.Host + ":" + strconv.Itoa(s.Port)
 }
 
 // Emailer is the SMTP e-mail messenger.
@@ -51,6 +97,10 @@ type Emailer struct {
 	// or a domain set per SMTPs server). An empty key holds all servers
 	// and is the fallback round-robin when there's no match (old behaviour).
 	pools map[string][]*Server
+
+	// limits counts what each server sends, shared by all the messengers
+	// a server is in.
+	limits *sendlimit.Registry
 }
 
 // NormalizeAddr normalizes an e-mail address (strip spaces, lowercase).
@@ -62,9 +112,20 @@ func NormalizeAddr(s string) string {
 // Group indicates whether the messenger represents a group of SMTP servers (1 or more)
 // that are used as a round-robin pool, or a single server.
 func New(name string, servers ...Server) (*Emailer, error) {
+	return NewWithLimits(name, nil, servers...)
+}
+
+// NewWithLimits returns an SMTP e-mail Messenger backend whose servers keep their
+// sending counts in limits, which may be shared with other messengers. A nil
+// limits keeps them in memory, for this messenger only.
+func NewWithLimits(name string, limits *sendlimit.Registry, servers ...Server) (*Emailer, error) {
+	if limits == nil {
+		limits = sendlimit.New(nil, nil)
+	}
 	e := &Emailer{
-		name:  name,
-		pools: make(map[string][]*Server),
+		name:   name,
+		pools:  make(map[string][]*Server),
+		limits: limits,
 	}
 
 	for _, srv := range servers {
@@ -109,6 +170,16 @@ func New(name string, servers ...Server) (*Emailer, error) {
 		}
 
 		s.pool = pool
+		s.id = ServerID(s)
+
+		if err := limits.Register(s.id, sendlimit.Config{
+			Limits:   s.Limits,
+			Reserve:  s.Reserve,
+			Priority: s.Priority,
+			Both:     s.usedFor(sendlimit.Campaign) && s.usedFor(sendlimit.System),
+		}); err != nil {
+			return nil, err
+		}
 
 		// Add to the global list (empty key) and to each from-address
 		// bucket. Duplicate keys across servers are fine and get round-robin'd.
@@ -128,21 +199,148 @@ func (e *Emailer) Name() string {
 	return e.name
 }
 
-// Push pushes a message to the server.
+// Push sends a message through one of the messenger's servers that is within its
+// sending limits: the one held for it (see HoldCampaign) or else the first by
+// priority, taking turns. If that server fails, the next one is tried.
 func (e *Emailer) Push(m models.Message) error {
-	// Pick the from-address-routed pool if there is one, else default
-	// to the full pool (empty key) for roundrobin.
-	pool := e.pools[""]
-	if len(e.pools) > 1 {
-		if srvs := e.getPool(m.From); srvs != nil {
-			pool = srvs
-		}
+	kind := sendlimit.System
+	if m.Campaign != nil {
+		kind = sendlimit.Campaign
 	}
+
+	pool := e.candidates(m.From, kind)
 	if len(pool) == 0 {
+		if h, ok := m.SendHold.(*sendlimit.Hold); ok {
+			e.limits.Release(h)
+		}
 		return fmt.Errorf("no SMTP servers available for messenger %q", e.name)
 	}
-	srv := pool[rand.Intn(len(pool))]
 
+	// A slot held for the message, on a server that may send it.
+	hold, _ := m.SendHold.(*sendlimit.Hold)
+	if hold != nil && findServer(pool, hold.Server()) == nil {
+		e.limits.Release(hold)
+		hold = nil
+	}
+
+	var (
+		tried   map[string]bool
+		lastErr error
+		waited  time.Duration
+	)
+	for {
+		if hold == nil {
+			h, wait := e.limits.Pick(serverIDs(pool), kind, tried)
+			if h == nil {
+				if lastErr != nil {
+					return lastErr
+				}
+				if wait > 0 && waited+wait <= maxPushWait {
+					time.Sleep(wait)
+					waited += wait
+					continue
+				}
+				return sendlimit.ErrLimited
+			}
+			hold = h
+		}
+
+		srv := findServer(pool, hold.Server())
+		err := e.send(srv, m)
+		if err == nil {
+			e.limits.Sent(hold)
+			return nil
+		}
+
+		// Try the next server; this one comes last for a while.
+		e.limits.Release(hold)
+		e.limits.Failed(srv.id)
+		if tried == nil {
+			tried = make(map[string]bool)
+		}
+		tried[srv.id] = true
+		lastErr = err
+		hold = nil
+	}
+}
+
+// HoldCampaign takes a sending slot for a campaign message from a From address
+// on one of the servers that may send it, to be given to Push in the message's
+// SendHold. If every server is at its limits, it returns how long until one has
+// room. It returns neither if the message cannot be held (no server may ever send
+// it): Push then reports the error.
+func (e *Emailer) HoldCampaign(from string) (any, time.Duration) {
+	pool := e.candidates(from, sendlimit.Campaign)
+	if len(pool) == 0 {
+		return nil, 0
+	}
+	h, wait := e.limits.Pick(serverIDs(pool), sendlimit.Campaign, nil)
+	if h == nil {
+		return nil, wait
+	}
+	return h, 0
+}
+
+// ReleaseHold gives back a slot from HoldCampaign whose message is not sent.
+func (e *Emailer) ReleaseHold(hold any) {
+	if h, ok := hold.(*sendlimit.Hold); ok {
+		e.limits.Release(h)
+	}
+}
+
+// candidates returns the servers that may send a message of a kind from an
+// address. A named messenger has one server, chosen for the message, so it sends
+// any kind. In the default messenger: the servers used for the kind (or all, if
+// none is), then of those, the ones the From address is routed to, if any.
+func (e *Emailer) candidates(from string, kind sendlimit.Kind) []*Server {
+	all := e.pools[""]
+	if e.name != MessengerName {
+		return all
+	}
+
+	base := make([]*Server, 0, len(all))
+	for _, s := range all {
+		if s.usedFor(kind) {
+			base = append(base, s)
+		}
+	}
+	if len(base) == 0 {
+		base = all
+	}
+
+	if len(e.pools) > 1 {
+		var routed []*Server
+		for _, s := range e.getPool(from) {
+			if slices.Contains(base, s) {
+				routed = append(routed, s)
+			}
+		}
+		if len(routed) > 0 {
+			return routed
+		}
+	}
+	return base
+}
+
+func serverIDs(pool []*Server) []string {
+	out := make([]string, len(pool))
+	for i, s := range pool {
+		out[i] = s.id
+	}
+	return out
+}
+
+func findServer(pool []*Server, id string) *Server {
+	for _, s := range pool {
+		if s.id == id {
+			return s
+		}
+	}
+	return nil
+}
+
+// send sends a message through a server.
+func (e *Emailer) send(srv *Server, m models.Message) error {
 	// Are there attachments?
 	var files []smtppool.Attachment
 	if m.Attachments != nil {

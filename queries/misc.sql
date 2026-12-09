@@ -18,3 +18,13 @@ UPDATE settings SET value = $2, updated_at = NOW() WHERE key = $1;
 -- name: get-db-info
 SELECT JSON_BUILD_OBJECT('version', (SELECT VERSION()),
                         'size_mb', (SELECT ROUND(pg_database_size((SELECT CURRENT_DATABASE()))/(1024^2)))) AS info;
+
+-- name: get-smtp-usage
+SELECT server, minute, count FROM smtp_usage WHERE server = $1 AND minute >= $2 ORDER BY minute;
+
+-- name: add-smtp-usage
+INSERT INTO smtp_usage (server, minute, count) VALUES ($1, $2, $3)
+    ON CONFLICT (server, minute) DO UPDATE SET count = smtp_usage.count + EXCLUDED.count;
+
+-- name: prune-smtp-usage
+DELETE FROM smtp_usage WHERE minute < $1;

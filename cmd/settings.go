@@ -23,6 +23,7 @@ import (
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/internal/notifs"
+	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
 )
@@ -531,7 +532,8 @@ func (a *App) TestSMTPSettings(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.missingFields", "name", "email"))
 	}
 
-	// Initialize a new SMTP pool.
+	// Initialize a new SMTP pool. The test is not held to the server's sending limits.
+	req.Limits = nil
 	req.MaxConns = 1
 	req.IdleTimeout = time.Second * 2
 	req.PoolWaitTimeout = time.Second * 2
@@ -558,6 +560,26 @@ func (a *App) TestSMTPSettings(c *echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, okResp{a.bufLog.Lines()})
+}
+
+// GetSMTPUsage returns how much of each of its sending limits every enabled SMTP
+// server has used, by the server's UUID.
+func (a *App) GetSMTPUsage(c *echo.Context) error {
+	out := map[string][]sendlimit.WindowUsage{}
+	for _, item := range ko.Slices("smtp") {
+		if !item.Bool("enabled") {
+			continue
+		}
+		var s email.Server
+		if err := item.UnmarshalWithConf("", &s, koanf.UnmarshalConf{Tag: "json"}); err != nil || s.UUID == "" {
+			continue
+		}
+		if u := a.smtpLimits.Usage(email.ServerID(s)); len(u) > 0 {
+			out[s.UUID] = u
+		}
+	}
+
+	return c.JSON(http.StatusOK, okResp{out})
 }
 
 func (a *App) GetAboutInfo(c *echo.Context) error {

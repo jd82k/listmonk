@@ -158,6 +158,7 @@
 									<progress data-stat="progress" value="{{ .Sent }}" max="{{ max .ToSend 1 }}" aria-label="{{ $root.L.T "globals.terms.progress" }}"></progress>
 									<span><span data-stat="rate">0</span> <span class="text-light">/ {{ $root.L.T "globals.terms.minuteShort" }}</span></span>
 								</div>
+								<span class="text-8 text-light" data-stat="waiting" hidden></span>
 							{{- end }}
 						</div>
 					</td>

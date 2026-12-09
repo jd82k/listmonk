@@ -26,6 +26,7 @@ import (
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/internal/messenger/email"
+	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/internal/subimporter"
 	"github.com/knadh/listmonk/internal/throttle"
 	"github.com/knadh/listmonk/models"
@@ -44,6 +45,7 @@ type App struct {
 	manager    *manager.Manager
 	messengers []manager.Messenger
 	emailMsgr  manager.Messenger
+	smtpLimits *sendlimit.Registry
 	importer   *subimporter.Importer
 	auth       *auth.Auth
 	media      media.Store
@@ -225,7 +227,8 @@ func main() {
 		core = initCore(fbOptinNotify, queries, db, i18n, ko)
 
 		// Initialize all messengers, SMTP and postback.
-		msgrs = append(initSMTPMessengers(), initPostbackMessengers(ko)...)
+		smtpMsgrs, smtpLimits = initSMTPMessengers()
+		msgrs                 = append(smtpMsgrs, initPostbackMessengers(ko)...)
 
 		// Campaign manager.
 		mgr = initCampaignManager(msgrs, queries, urlCfg, core, media, i18n, ko)
@@ -288,6 +291,7 @@ func main() {
 		manager:    mgr,
 		messengers: msgrs,
 		emailMsgr:  emailMsgr,
+		smtpLimits: smtpLimits,
 		importer:   importer,
 		auth:       auth,
 		media:      media,

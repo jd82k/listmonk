@@ -20,6 +20,7 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/knadh/koanf/v2"
+	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
 	"golang.org/x/net/idna"
@@ -279,6 +280,26 @@ func validateSettings(s models.Settings) error {
 					fmt.Sprintf("%semail_headers[%d]", p, j), "must contain valid header names and values without line breaks or NUL")
 			}
 		}
+
+		for j, value := range v.UseFor {
+			enum(value, fmt.Sprintf("%suse_for[%d]", p, j), sendlimit.UseCampaigns, sendlimit.UseSystem)
+		}
+		check(v.Priority >= 0 && v.Priority <= 1000, p+"priority", "must be between 0 and 1000")
+		check(len(v.Limits) <= 10, p+"limits", "must have at most 10 limits")
+		both := len(v.UseFor) == 0 || (slices.Contains(v.UseFor, sendlimit.UseCampaigns) && slices.Contains(v.UseFor, sendlimit.UseSystem))
+		for j, l := range v.Limits {
+			f := fmt.Sprintf("%slimits[%d]", p, j)
+			if e := sendlimit.ValidateLimit(sendlimit.Limit(l)); e != nil {
+				check(false, f, e.Error())
+				continue
+			}
+
+			// Campaigns must be left some of every limit the reserve applies to.
+			if d, _ := sendlimit.ParseDuration(l.Duration); both && d >= time.Minute {
+				check(v.Reserve < l.Count, p+"reserve", "must be less than the count of every limit of a minute or longer")
+			}
+		}
+		check(v.Reserve >= 0 && v.Reserve <= 1_000_000_000, p+"reserve", "must be between 0 and 1000000000")
 
 		for j, value := range v.FromAddresses {
 			if strings.Contains(value, "@") {
