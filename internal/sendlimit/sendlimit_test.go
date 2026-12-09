@@ -525,6 +525,8 @@ func (s *slowStore) AddUsage(id string, t time.Time, n int) error {
 	return s.countingStore.AddUsage(id, t, n)
 }
 
+// Run returns at once here, so this checks that it ends and that Stop may be
+// called twice; TestFlushWaitsForFlush checks the waiting.
 func TestStopWaitsForRun(t *testing.T) {
 	r := New(&countingStore{}, nil)
 	started := make(chan struct{})
