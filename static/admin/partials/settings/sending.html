@@ -1,0 +1,78 @@
+{{ define "settings-sending" -}}
+<fieldset class="card" data-keywords="sending group route system emails transactional campaigns default messenger smtp">
+	<legend>{{ .L.T "settings.sending.goThrough" }}</legend>
+	<p class="text-light">{{ .L.T "settings.sending.goThroughHelp" }}</p>
+
+	{{- range $key := list "sending.system" "sending.transactional" "sending.campaigns" }}
+	<div data-field>
+		<label for="{{ $key }}">{{ $.L.T (printf "settings.%s" $key) }}</label>
+		<select id="{{ $key }}" x-model="form['{{ $key }}']" required>
+			<option value="" disabled>{{ $.L.T "settings.sending.choose" }}</option>
+			<optgroup label="{{ $.L.T "settings.sending.groups" }}">
+				<template x-for="g in form['sending.groups']" :key="g.uuid">
+					<option :value="g.uuid" x-text="g.name || '…'" :selected="g.uuid === form['{{ $key }}']"></option>
+				</template>
+			</optgroup>
+			<optgroup label="{{ $.L.T "settings.sending.channels" }}">
+				<template x-for="c in sendingChannels" :key="c.uuid">
+					<option :value="c.uuid" x-text="channelLabel(c)" :selected="c.uuid === form['{{ $key }}']"></option>
+				</template>
+			</optgroup>
+		</select>
+		<small data-hint>{{ $.L.T (printf "settings.%sHelp" $key) }}</small>
+	</div>
+	{{- end }}
+	<small class="text-light">{{ .L.T "settings.sending.messengerEmailHelp" }}</small>
+</fieldset>
+
+<h3 class="mt-8">{{ .L.T "settings.sending.groups" }}</h3>
+<p class="text-light">{{ .L.T "settings.sending.groupsHelp" }}</p>
+
+<div class="mb-6 settings-items sending-groups" data-keywords="sending group route members smtp messenger priority" x-show="form['sending.groups'].length > 0">
+	<template x-for="(item, n) in form['sending.groups']" :key="item.uuid">
+		<details class="repeat-block" :open="item.open" @toggle="setOpen('sending.groups', n, $event.target.open)">
+			<summary>
+				<div class="row">
+					<div class="col-7">
+						<div class="hstack">
+							<span class="text-light" x-text="`#${n + 1}`"></span>
+							<span x-text="item.name"></span>
+							<span class="text-light" x-text="groupSummary(item)"></span>
+						</div>
+					</div>
+					<div class="col-5 col-end">
+						<button type="button" class="outline small" data-variant="danger" @click.stop.prevent="removeGroup(n)">
+							{{ Icon "trash-2" }} {{ .L.T "globals.buttons.delete" }}
+						</button>
+					</div>
+				</div>
+			</summary>
+
+			<div class="accordion-body">
+				<fieldset class="card">
+					<label data-field>
+						{{ .L.T "globals.fields.name" }}
+						<input maxlength="100" placeholder="newsletter" pattern="[a-z0-9\-]+" required x-model="item.name" />
+						<small data-hint>{{ .L.T "settings.sending.nameHelp" }}</small>
+					</label>
+
+					<div data-field>
+						<label>{{ .L.T "settings.sending.members" }}</label>
+						<template x-for="c in sendingChannels" :key="c.uuid">
+							<label class="hstack gap-2">
+								<input type="checkbox" :value="c.uuid" x-model="item.members" />
+								<span x-text="channelLabel(c)"></span>
+							</label>
+						</template>
+						<small data-hint>{{ .L.T "settings.sending.membersHelp" }}</small>
+					</div>
+				</fieldset>
+			</div>
+		</details>
+	</template>
+</div>
+
+<button type="button" data-variant="primary" class="btn-new" @click="addGroup">
+	{{ Icon "plus" }} {{ .L.T "globals.buttons.addNew" }}
+</button>
+{{- end }}

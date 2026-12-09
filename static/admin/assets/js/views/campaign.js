@@ -63,7 +63,7 @@ function component(camp, sel) {
       name: c.name || '',
       subject: c.subject || '',
       from_email: c.from_email || config.from_email || '',
-      messenger: c.messenger || 'email',
+      messenger: c.messenger || config.messenger || '',
       content_type: c.content_type || 'richtext',
       tags: Array.isArray(c.tags) ? c.tags : [],
       lists: lists.map((l) => new ListTag(l)),

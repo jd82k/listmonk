@@ -805,7 +805,7 @@ func (a *App) SelfExportSubscriberData(c *echo.Context) error {
 
 	// E-mail the data as a JSON attachment to the subscriber.
 	const fname = "data.json"
-	if err := a.emailMsgr.Push(models.Message{
+	if err := a.sending.system.Push(models.Message{
 		From:    a.cfg.FromEmail,
 		To:      []string{data.Email},
 		Subject: subject,

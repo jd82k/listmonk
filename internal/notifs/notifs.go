@@ -13,7 +13,6 @@ import (
 	"strings"
 	txttpl "text/template"
 
-	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/models"
 )
 
@@ -29,6 +28,12 @@ const (
 
 type FuncPush func(msg models.Message) error
 type FuncNotif func(toEmails []string, subject, tplName string, data any, headers textproto.MIMEHeader) error
+
+// Messenger sends the notifications: the route system e-mails go through.
+type Messenger interface {
+	Push(models.Message) error
+}
+
 type FuncNotifSystem func(subject, tplName string, data any, headers textproto.MIMEHeader) error
 
 type Opt struct {
@@ -38,7 +43,7 @@ type Opt struct {
 }
 
 type Notifs struct {
-	em *email.Emailer
+	em Messenger
 	lo *log.Logger
 
 	opt Opt
@@ -53,7 +58,7 @@ var (
 )
 
 // Initialize returns a new Notifs instance.
-func Initialize(opt Opt, tpls *template.Template, txtTpls *txttpl.Template, em *email.Emailer, lo *log.Logger) {
+func Initialize(opt Opt, tpls *template.Template, txtTpls *txttpl.Template, em Messenger, lo *log.Logger) {
 	if no != nil {
 		lo.Fatal("notifs already initialized")
 	}
@@ -98,7 +103,6 @@ func Notify(toEmails []string, subject, tplName string, data any, hdr textproto.
 	subject, body = GetTplSubject(subject, body)
 
 	m := models.Message{
-		Messenger:   email.MessengerName,
 		ContentType: no.opt.ContentType,
 		From:        no.opt.FromEmail,
 		To:          toEmails,

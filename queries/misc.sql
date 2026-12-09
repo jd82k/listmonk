@@ -19,6 +19,18 @@ UPDATE settings SET value = $2, updated_at = NOW() WHERE key = $1;
 SELECT JSON_BUILD_OBJECT('version', (SELECT VERSION()),
                         'size_mb', (SELECT ROUND(pg_database_size((SELECT CURRENT_DATABASE()))/(1024^2)))) AS info;
 
+-- name: add-sending-renames
+-- Records one save's renames of sending groups and channels ([{"old", "new"}]), which campaigns
+-- follow at the next start, when the running app knows the new names.
+INSERT INTO settings (key, value) VALUES ('sending.renames', JSONB_BUILD_ARRAY($1::JSONB))
+    ON CONFLICT (key) DO UPDATE SET value = settings.value || JSONB_BUILD_ARRAY($1::JSONB), updated_at = NOW();
+
+-- name: get-sending-renames
+SELECT COALESCE((SELECT value FROM settings WHERE key = 'sending.renames'), '[]'::JSONB);
+
+-- name: get-unfinished-campaign-messengers
+SELECT name, messenger FROM campaigns WHERE status NOT IN ('finished', 'cancelled') ORDER BY id;
+
 -- name: get-smtp-usage
 SELECT server, minute, count FROM smtp_usage WHERE server = $1 AND minute >= $2 ORDER BY minute;
 

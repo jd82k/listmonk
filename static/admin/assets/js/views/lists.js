@@ -78,7 +78,8 @@ function component(list = null) {
         lists: [id],
         from_email: config.from_email,
         content_type: 'richtext',
-        messenger: 'email',
+        // The sending group or channel preselected for new campaigns.
+        messenger: '',
         type: 'optin',
       });
       window.location.href = `/admin/campaigns/${data.id}#tab=content`;
