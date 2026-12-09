@@ -850,8 +850,9 @@ func initSMTPMessengers() ([]manager.Messenger, *sendlimit.Registry) {
 	// Prepend the default "email" messenger before the named servers.
 	out = append([]manager.Messenger{msgr}, out...)
 
-	// Delete the counts no limit needs any more.
+	// Delete the counts no limit needs any more, and write new ones in batches.
 	limits.Prune()
+	go limits.Run()
 
 	return out, limits
 }
