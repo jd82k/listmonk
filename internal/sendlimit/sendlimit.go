@@ -161,6 +161,11 @@ type server struct {
 	// sent yet: they count in the limits of a minute or longer only.
 	held int
 
+	// systemWaiting is the number of system messages waiting for room that may
+	// use this server: campaign messages give way to them in its limits shorter
+	// than a minute (Start, pick).
+	systemWaiting int
+
 	lastUsed  int64 // unix nanoseconds, for round robin
 	coolUntil time.Time
 }
@@ -171,9 +176,9 @@ type Registry struct {
 	servers map[string]*server
 	pending map[usageKey]int // sent, not written to the store yet
 
-	// systemWaiting is the number of system messages waiting for room: held
-	// campaign messages give way to them (Start).
-	systemWaiting int
+	flushMu  sync.Mutex // one Flush at a time
+	stop     chan struct{}
+	stopOnce sync.Once
 
 	store     Store
 	log       *log.Logger
@@ -186,6 +191,7 @@ func New(store Store, lo *log.Logger) *Registry {
 	return &Registry{
 		servers: make(map[string]*server),
 		pending: make(map[usageKey]int),
+		stop:    make(chan struct{}),
 		store:   store,
 		log:     lo,
 		now:     time.Now,
@@ -346,6 +352,9 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold bool
 		if never {
 			continue
 		}
+		if w == 0 && kind == Campaign && !hold && s.systemWaiting > 0 && s.hasShort() {
+			w = time.Second
+		}
 		if w > 0 {
 			wait = min(wait, w)
 			continue
@@ -373,9 +382,10 @@ func (r *Registry) pick(ids []string, kind Kind, skip map[string]bool, hold bool
 
 // Start counts a message held by HoldFor at the second it is about to be sent,
 // if the server's limits shorter than a minute have room; if not, it returns how
-// long until they do. ok is false with no wait if the server is gone: release the
-// hold and pick another.
-func (r *Registry) Start(h *Hold, kind Kind) (ok bool, wait time.Duration) {
+// long until they do. With giveWay, it also waits while a system message that
+// may use the server waits for room. ok is false with no wait if the server is
+// gone: release the hold and pick another.
+func (r *Registry) Start(h *Hold, kind Kind, giveWay bool) (ok bool, wait time.Duration) {
 	if h == nil || h.kept || !h.held {
 		return h != nil && !h.kept, 0
 	}
@@ -391,7 +401,7 @@ func (r *Registry) Start(h *Hold, kind Kind) (ok bool, wait time.Duration) {
 	if w, _ := s.waitFor(kind, nowSec, shortWindows); w > 0 {
 		return false, w
 	}
-	if r.systemWaiting > 0 {
+	if giveWay && s.systemWaiting > 0 && s.hasShort() {
 		return false, time.Second
 	}
 	s.held = max(s.held-1, 0)
@@ -400,11 +410,15 @@ func (r *Registry) Start(h *Hold, kind Kind) (ok bool, wait time.Duration) {
 	return true, 0
 }
 
-// WaitingSystem marks a system message as waiting for room (+1) or done waiting
-// (-1). Held campaign messages are not started meanwhile.
-func (r *Registry) WaitingSystem(delta int) {
+// WaitingSystem marks a system message that may use the servers ids as waiting
+// for room (+1) or done waiting (-1). Campaign messages give way to it there.
+func (r *Registry) WaitingSystem(ids []string, delta int) {
 	r.mu.Lock()
-	r.systemWaiting = max(r.systemWaiting+delta, 0)
+	for _, id := range ids {
+		if s, ok := r.servers[id]; ok {
+			s.systemWaiting = max(s.systemWaiting+delta, 0)
+		}
+	}
 	r.mu.Unlock()
 }
 
@@ -452,13 +466,24 @@ func (r *Registry) Sent(h *Hold) {
 }
 
 // Run writes the counts of sent messages to the store every FlushEvery, and
-// deletes old ones every hour. It blocks.
+// deletes old ones every hour. It blocks until Stop.
 func (r *Registry) Run() {
 	t := time.NewTicker(FlushEvery)
 	defer t.Stop()
-	for range t.C {
-		r.Flush()
+	for {
+		select {
+		case <-t.C:
+			r.Flush()
+		case <-r.stop:
+			return
+		}
 	}
+}
+
+// Stop ends Run and writes the counts not written yet.
+func (r *Registry) Stop() {
+	r.stopOnce.Do(func() { close(r.stop) })
+	r.Flush()
 }
 
 // Flush writes the counts of sent messages not written yet to the store, as
@@ -468,6 +493,11 @@ func (r *Registry) Flush() {
 	if r.store == nil {
 		return
 	}
+	// A Flush called while another one writes waits for it, so that its counts
+	// are written once it returns.
+	r.flushMu.Lock()
+	defer r.flushMu.Unlock()
+
 	r.mu.Lock()
 	var pending map[usageKey]int
 	if len(r.pending) > 0 {
@@ -479,7 +509,8 @@ func (r *Registry) Flush() {
 	for k, n := range pending {
 		if err := r.store.AddUsage(k.server, time.Unix(k.minute, 0), n); err != nil {
 			r.logf("error saving the sending count of SMTP server %s: %v", k.server, err)
-			// Tried again at the next flush.
+			// Tried again at the next flush. If the write did go through, the count
+			// is written twice: limits err on the strict side.
 			r.mu.Lock()
 			r.pending[k] += n
 			r.mu.Unlock()
@@ -533,6 +564,16 @@ func (s *server) before(o *server, now time.Time) bool {
 		return s.priority < o.priority
 	}
 	return s.lastUsed < o.lastUsed
+}
+
+// hasShort reports whether the server has a limit shorter than a minute.
+func (s *server) hasShort() bool {
+	for _, w := range s.windows {
+		if !w.long() {
+			return true
+		}
+	}
+	return false
 }
 
 // long reports whether a window is a minute or longer: held campaign messages
