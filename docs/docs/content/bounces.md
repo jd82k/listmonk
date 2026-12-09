@@ -1,9 +1,11 @@
 # Bounce processing
 
-Enable bounce processing in Settings -> Bounces. POP3 bounce scanning and APIs only become available once the setting is enabled.
+Enable bounce processing in Settings -> Bounces, which also sets what happens after a number of soft bounces, hard bounces and complaints. Each SMTP server (Settings -> SMTP) and messenger (Settings -> Messengers) has a *Bounces* section with its own switch. A channel's bounces come back through its webhook URL, its bounce mailbox, or both. Each bounce records the channel it came back for. Bounces posted to the bounce API record `API`.
 
-## POP3 bounce mailbox
-Configure the bounce mailbox in Settings -> Bounces. Either the "From" e-mail that is set on a campaign (or in settings) should have a POP3 mailbox behind it to receive bounce e-mails, or you should configure a dedicated POP3 mailbox and add that address as the `Return-Path` (envelope sender) header in Settings -> SMTP -> Custom headers box. For example:
+## Bounce mailbox
+Turn on *Enable bounce mailbox* in a channel's Bounces section and fill in a POP or IMAP mailbox. listmonk scans it at its *Scan interval* (at least `1m`) for bounce e-mails. For IMAP, set the folder to scan (`INBOX` if empty). Several channels can share a mailbox: it is scanned once, with the first channel's settings, and its bounces record all of their names.
+
+Bounces must come back to that mailbox. On an SMTP server, set *Return address* to the mailbox's address: it becomes the envelope sender (`Return-Path`) of the messages the server sends. A `Return-Path` header on a message, for instance in Settings -> SMTP -> Custom headers, wins over it:
 
 ```
 [
@@ -15,8 +17,7 @@ Configure the bounce mailbox in Settings -> Bounces. Either the "From" e-mail th
 Some mail servers may also return the bounce to the `Reply-To` address, which can also be added to the header settings.
 
 !!! Warning
-    Do not use a primary POP3 inbox as the bounce mailbox. Create a dedicated mailbox specifically for bounces. listmonk downloads e-mails in the configured mailbox and deletes them from the mailbox after processing.
-
+    Do not use a primary inbox as the bounce mailbox. Create a dedicated mailbox specifically for bounces. listmonk downloads e-mails in the configured mailbox and deletes them from the mailbox after processing. With IMAP, a message that cannot be read is left for the next scan.
 
 ### Bounce classification
 listmonk applies a series of heuristics looking for keywords in the bounced mail body to guess if it is a 'soft' bounce or a 'hard' bounce. For instance, 4.x.x and 5.x.x error status codes, common strings such as "mailbox not found" etc. Content/media errors (`5.6.x`, including SMTPUTF8 failures) are treated as 'soft' to avoid blocklisting recipients by default for message compatibility issues. If none of the heuristics match, then the bounce mail is considered to be 'soft' by default.
@@ -46,18 +47,21 @@ curl -u 'api_username:access_token' -X POST 'http://localhost:9000/webhooks/boun
 
 ```
 
-## External webhooks
-listmonk supports receiving bounce webhook events from the following SMTP providers.
+## Provider webhooks
+listmonk receives bounce notifications from the providers below. Choose the provider in an SMTP server's or messenger's Bounces section, fill in what it needs, and enter the channel's *Bounce webhook URL* in the provider's webhook settings. The URL is `https://listmonk.yoursite.com/webhooks/channel/<channel UUID>`, shown with a copy button once the channel is saved. Each account of a provider gets its own channel, URL and secret. Turn on *Enable bounce webhooks* in Settings -> Bounces too.
 
-| Endpoint                                                      | Description                            | More info                                                                                                             |
-|:--------------------------------------------------------------|:---------------------------------------|:----------------------------------------------------------------------------------------------------------------------|
-| `https://listmonk.yoursite.com/webhooks/service/ses`          | Amazon (AWS) SES                       | See below                                                                                                             |
-| `https://listmonk.yoursite.com/webhooks/service/azure`        | Azure Communication Services (ACS)     | [More info](https://learn.microsoft.com/en-us/azure/event-grid/communication-services-email-events)                 |
-| `https://listmonk.yoursite.com/webhooks/service/sendgrid`     | Sendgrid / Twilio Signed event webhook | [More info](https://docs.sendgrid.com/for-developers/tracking-events/getting-started-event-webhook-security-features) |
-| `https://listmonk.yoursite.com/webhooks/service/postmark`     | Postmark webhook                       | [More info](https://postmarkapp.com/developer/webhooks/webhooks-overview)                                             |
-| `https://listmonk.yoursite.com/webhooks/service/forwardemail` | Forward Email webhook                  | [More info](https://forwardemail.net/en/faq#do-you-support-bounce-webhooks)                                           |
-| `https://listmonk.yoursite.com/webhooks/service/lettermint`   | Lettermint webhook                     | [More info](https://lettermint.co/knowledge-base/guides/send-newsletter-with-listmonk)                                                |
-| `https://listmonk.yoursite.com/webhooks/service/resend`       | Resend webhook                         | [More info](#resend)                                                                                                                  |
+A notification that fails its signature check gets `400` and a log line that names the channel. The URL of a channel that does not exist, is disabled, or has bounces or its provider off gets `404`.
+
+| Provider                               | Needs                                         | More info                                                                                                             |
+|:---------------------------------------|:----------------------------------------------|:----------------------------------------------------------------------------------------------------------------------|
+| Amazon (AWS) SES                       | Allowed SNS topic ARNs                        | See below                                                                                                             |
+| Azure Communication Services (ACS)     | Shared secret, optional header name           | See below                                                                                                             |
+| Sendgrid / Twilio Signed event webhook | Verification key (base64 ECDSA public key)    | [More info](https://docs.sendgrid.com/for-developers/tracking-events/getting-started-event-webhook-security-features) |
+| Postmark webhook                       | Basic auth username and password              | [More info](https://postmarkapp.com/developer/webhooks/webhooks-overview)                                             |
+| Forward Email webhook                  | Webhook signature key                         | [More info](https://forwardemail.net/en/faq#do-you-support-bounce-webhooks)                                           |
+| Lettermint webhook                     | Webhook secret                                | [More info](https://lettermint.co/knowledge-base/guides/send-newsletter-with-listmonk)                                |
+| Resend webhook                         | Signing secret (`whsec_...`)                  | See below                                                                                                             |
+| Mailgun webhook                        | HTTP webhook signing key                      | See below                                                                                                             |
 
 ## Amazon Simple Email Service (SES)
 
@@ -75,16 +79,16 @@ If using SES as your SMTP provider, automatic bounce processing is the recommend
             - Bounce count: `1`
             - Action: `Blocklist`
     - Enable bounce webhooks: `Enabled`
-    - Enable SES: `Enabled`
+   In Settings -> SMTP, open the SES server's Bounces section, turn it on and choose the provider `Amazon SES`.
 2. In the AWS console, go to [Simple Notification Service](https://console.aws.amazon.com/sns/) and create a new topic with the following settings:
     - Type: `Standard`
     - Name: `ses-bounces` (or any other name)
 
-    Copy the topic ARN into "Allowed SNS topic ARNs" in listmonk bounce settings (one ARN per line) and save before creating the subscription.
+    Copy the topic ARN into "Allowed SNS topic ARNs" in the server's Bounces section (one ARN per line) and save before creating the subscription.
 
 3. Create a new subscription to that topic with the following settings:
     - Protocol: `HTTPS`
-    - Endpoint: `https://listmonk.yoursite.com/webhooks/service/ses`
+    - Endpoint: the server's Bounce webhook URL, `https://listmonk.yoursite.com/webhooks/channel/<channel UUID>`
     - Enable raw message delivery: `Disabled` (unchecked)
 4. SES will then make a request to your listmonk instance to confirm the subscription. After a page refresh, the subscription should have a status of "Confirmed". If not, your endpoint may be incorrect or not publicly accessible.
 5. In the AWS console, go to [Simple Email Service](https://console.aws.amazon.com/ses/) and click "Identities" in the left sidebar.
@@ -104,16 +108,13 @@ If using SES as your SMTP provider, automatic bounce processing is the recommend
 
 If you use Azure Communication Services Email, listmonk can receive delivery report events from Azure Event Grid and turn them into bounces.
 
-1. In listmonk settings, go to "Bounces" and configure:
-    - Enable bounce processing: `Enabled`
-    - Enable bounce webhooks: `Enabled`
-    - Enable Azure ACS: `Enabled`
+1. In listmonk settings, go to "Bounces" and turn on `Enable bounce processing` and `Enable bounce webhooks`. Then, in the ACS server's Bounces section in Settings -> SMTP, turn it on, choose the provider `Azure ACS`, and:
     - Set `Azure Event Grid Shared Secret`.
     - Optional: set `Azure Shared Secret Header Name` if you want listmonk to read the secret from a header (defaults to `X-Listmonk-Webhook-Secret`).
 2. In listmonk settings, go to "SMTP" and use the `Azure ACS` quick preset to fill SMTP defaults.
 3. In Azure, create an Event Grid subscription for your ACS Email events with:
     - Endpoint type: `Web Hook`
-    - Endpoint URL: `https://listmonk.yoursite.com/webhooks/service/azure`
+    - Endpoint URL: the server's Bounce webhook URL, `https://listmonk.yoursite.com/webhooks/channel/<channel UUID>`
       - If using query-param auth, append `?code=<your-shared-secret>`.
       - If using header auth, configure Event Grid to include the same secret in the header name configured in listmonk.
 4. During subscription creation, Event Grid sends a subscription validation event. listmonk automatically returns `validationResponse` for this handshake.
@@ -124,15 +125,20 @@ If you use Azure Communication Services Email, listmonk can receive delivery rep
 
 Resend keeps the Return-Path of the e-mails it sends, so bounces never reach a mailbox that listmonk could read. Instead, Resend reports them to a webhook.
 
-1. In Resend, go to "Webhooks", add an endpoint with the URL `https://listmonk.yoursite.com/webhooks/service/resend` and the events `email.bounced` and `email.complained`, and copy its signing secret (it starts with `whsec_`).
-2. In listmonk settings, go to "Bounces" and configure:
-    - Enable bounce processing: `Enabled`
-    - Enable bounce webhooks: `Enabled`
-    - Enable Resend: `Enabled`
-    - Resend Webhook Signing Secret: the secret from step 1.
-3. Send test mail to `bounced@resend.dev` and verify the bounce in listmonk.
+1. In listmonk, turn on `Enable bounce processing` and `Enable bounce webhooks` in Settings -> Bounces. In the Resend server's Bounces section in Settings -> SMTP, turn it on, choose the provider `Resend`, save, and copy its Bounce webhook URL.
+2. In Resend, go to "Webhooks", add an endpoint with that URL and the events `email.bounced` and `email.complained`, and copy its signing secret (it starts with `whsec_`).
+3. Paste the secret into "Resend Webhook Signing Secret" in the server's Bounces section and save.
+4. Send test mail to `bounced@resend.dev` and verify the bounce in listmonk.
 
-A `Permanent` bounce is recorded as hard, a `Transient` or `Undetermined` one as soft, and a spam complaint as a complaint.
+A `Permanent` bounce is recorded as hard, a `Transient` or `Undetermined` one as soft, and a spam complaint as a complaint. Notifications signed more than 5 minutes earlier are refused.
+
+## Mailgun
+
+1. In listmonk, turn on `Enable bounce processing` and `Enable bounce webhooks` in Settings -> Bounces. In the Mailgun server's Bounces section in Settings -> SMTP, turn it on, choose the provider `Mailgun`, save, and copy its Bounce webhook URL.
+2. In Mailgun, copy the "HTTP webhook signing key" from Settings -> API Security into "Mailgun HTTP webhook signing key" in the server's Bounces section, and save.
+3. In Mailgun's webhooks for the sending domain, add the Bounce webhook URL for the webhook types `permanent_fail`, `temporary_fail` and `complained` (Permanent Failure, Temporary Failure and Spam Complaints).
+
+A permanent failure is recorded as hard, a temporary one as soft, and a spam complaint as a complaint. Notifications signed more than 5 minutes earlier are refused.
 
 ## Exporting bounces
 
