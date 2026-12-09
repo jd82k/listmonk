@@ -69,10 +69,10 @@ func NewHook(channel string, w models.ChannelWebhook) (*Hook, error) {
 }
 
 // Process checks a notification sent to the channel's webhook URL and returns
-// its bounces, recorded as the channel's, and the e-mails of those who
-// unsubscribed at the provider. resp, if not nil, is the reply that the
+// its bounces, recorded as the channel's, and those who unsubscribed at the
+// provider. resp, if not nil, is the reply that the
 // provider expects in place of the usual one (a subscription validation).
-func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, unsubs []string, resp json.RawMessage, err error) {
+func (h *Hook) Process(c *echo.Context, body []byte) (bounces []models.Bounce, unsubs []models.ProviderUnsubscribe, resp json.RawMessage, err error) {
 	hdr := c.Request().Header
 
 	switch h.Provider {

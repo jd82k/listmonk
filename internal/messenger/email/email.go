@@ -2,6 +2,7 @@ package email
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"net/mail"
 	"net/smtp"
@@ -47,6 +48,9 @@ type Server struct {
 	// ReturnPath is the envelope sender of messages without a Return-Path
 	// header: the address of the server's bounce mailbox, if any.
 	ReturnPath string `json:"-"`
+
+	// Provider is the provider of the server's bounce webhook, if any.
+	Provider string `json:"-"`
 
 	// Rest of the options are embedded directly from the smtppool lib.
 	// The JSON tag is for config unmarshal to work.
@@ -144,6 +148,17 @@ func (e *Emailer) send(m models.Message) error {
 	// Attach e-mail level headers.
 	for k, v := range m.Headers {
 		em.Headers.Set(k, v[0])
+	}
+
+	// Have the provider send back which campaign message this is in its
+	// notifications: an unsubscribe at the provider then leaves only the
+	// campaign's lists, as one with listmonk's own link does.
+	if h := models.MessageRefHeaders[e.srv.Provider]; h != "" && em.Headers.Get(h) == "" {
+		ref := models.MessageRef{CampaignUUID: m.Headers.Get(models.EmailHeaderCampaignUUID)}
+		if ref.CampaignUUID != "" {
+			b, _ := json.Marshal(ref)
+			em.Headers.Set(h, string(b))
+		}
 	}
 
 	// Generate Message-Id based on the From address.

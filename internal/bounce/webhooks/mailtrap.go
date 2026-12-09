@@ -21,6 +21,10 @@ type mailtrapEvent struct {
 	Event     string `json:"event"`
 	Timestamp int64  `json:"timestamp"`
 	Email     string `json:"email"`
+
+	// CustomVariables are the message's X-MT-Custom-Variables header: its
+	// models.MessageRef.
+	CustomVariables json.RawMessage `json:"custom_variables"`
 }
 
 // Mailtrap handles bounce, complaint and unsubscribe webhook notifications from
@@ -42,7 +46,7 @@ func NewMailtrap(signingSecret string) (*Mailtrap, error) {
 }
 
 // ProcessBounce verifies a Mailtrap webhook notification and returns its bounces,
-// and the e-mails of those who unsubscribed.
+// and those who unsubscribed.
 //
 // Mailtrap puts its own List-Unsubscribe header in messages of its bulk stream:
 // a recipient who unsubscribes with their mail program's button unsubscribes at
@@ -52,7 +56,7 @@ func NewMailtrap(signingSecret string) (*Mailtrap, error) {
 // Mailtrap signs the raw body with HMAC-SHA256, hex encoded, in the header
 // Mailtrap-Signature. The body is JSON ({"events": [...]}) or JSON Lines (one
 // event per line), as chosen in the webhook's settings.
-func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, []string, error) {
+func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, []models.ProviderUnsubscribe, error) {
 	sigB, err := hex.DecodeString(strings.TrimSpace(sig))
 	if err != nil || len(sigB) == 0 {
 		return nil, nil, fmt.Errorf("invalid signature")
@@ -89,7 +93,7 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, []st
 
 	var (
 		out    []models.Bounce
-		unsubs []string
+		unsubs []models.ProviderUnsubscribe
 	)
 	for _, raw := range raws {
 		var e mailtrapEvent
@@ -112,7 +116,9 @@ func (m *Mailtrap) ProcessBounce(sig string, body []byte) ([]models.Bounce, []st
 		case "spam":
 			typ = models.BounceTypeComplaint
 		case "unsubscribe":
-			unsubs = append(unsubs, email)
+			u := models.ProviderUnsubscribe{Email: email}
+			_ = json.Unmarshal(e.CustomVariables, &u.MessageRef)
+			unsubs = append(unsubs, u)
 			continue
 		default:
 			// Ignore other events. A "reject" is a message to an address already

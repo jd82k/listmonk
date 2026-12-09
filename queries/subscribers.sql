@@ -265,6 +265,22 @@ WITH u AS (
 )
 SELECT COUNT(DISTINCT subscriber_id) FROM u;
 
+-- name: unsubscribe-by-campaign-email
+-- Unsubscribes the subscriber with the e-mail $2 from the lists of the campaign
+-- $1, as unsubscribe-by-campaign does with a subscriber's UUID. Returns whether
+-- the campaign exists, and how many subscriptions were unsubscribed.
+WITH camp AS (
+    SELECT id FROM campaigns WHERE uuid = $1
+),
+u AS (
+    UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
+    WHERE status <> 'unsubscribed'
+        AND subscriber_id = (SELECT id FROM subscribers WHERE email = $2)
+        AND list_id IN (SELECT list_id FROM campaign_lists WHERE campaign_id = (SELECT id FROM camp))
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM camp) AS found, (SELECT COUNT(*) FROM u) AS n;
+
 -- name: unsubscribe-by-campaign
 -- Unsubscribes a subscriber given a campaign UUID (from all the lists in the campaign) and the subscriber UUID.
 -- If $3 is TRUE, then all subscriptions of the subscriber is blocklisted
