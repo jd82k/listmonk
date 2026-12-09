@@ -235,7 +235,8 @@ func TestCountsSurviveRestart(t *testing.T) {
 	send(t, r, Campaign, "a")
 	send(t, r, Campaign, "a")
 
-	// A held but unsent slot is not stored.
+	// Shutting down writes the counts.
+	r.Flush()
 	c.add(time.Hour)
 	r = newReg(t, st, c, cfg)
 	if h, wait := r.Pick(ids("a"), Campaign, nil); h != nil {
@@ -260,6 +261,7 @@ func TestRestartInTheSameMinute(t *testing.T) {
 
 	r := newReg(t, st, c, cfg)
 	send(t, r, System, "a")
+	r.Flush()
 
 	// The minute's count is not placed in the future, which would hold the 1s limit for the rest of the minute.
 	c.add(time.Second)
@@ -308,5 +310,91 @@ func TestOldBucketsAreForgotten(t *testing.T) {
 	// One a second, the last a second ago: 59 in the last minute.
 	if u := r.Usage("a"); u[0].Used != 59 {
 		t.Fatalf("used %d in the last minute, want 59", u[0].Used)
+	}
+}
+
+func TestSentIsWrittenInBatches(t *testing.T) {
+	c := newClock()
+	st := newMemStore()
+	r := newReg(t, st, c, map[string]Config{"a": {}, "b": {Limits: []Limit{lim(100, "1s")}}})
+	for range 5 {
+		send(t, r, Campaign, "a")
+	}
+	send(t, r, Campaign, "b")
+	if len(st.rows) != 0 {
+		t.Fatal("written before Flush")
+	}
+	r.Flush()
+	min := c.now().Truncate(time.Minute)
+	row := func(server string) int {
+		for m, n := range st.rows[server] {
+			if m.Equal(min) {
+				return n
+			}
+		}
+		return 0
+	}
+	// Servers without a limit of a minute or longer are counted too, for one added later.
+	if row("a") != 5 || row("b") != 1 {
+		t.Fatalf("rows %v", st.rows)
+	}
+	r.Flush()
+	if row("a") != 5 {
+		t.Fatal("written twice")
+	}
+}
+
+func TestHeldCountsInLongLimitsOnly(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(3, "24h"), lim(1, "1s")}}})
+
+	// Holds for queued messages ignore the 1s limit, but not the daily one.
+	var holds []*Hold
+	for range 3 {
+		h, wait := r.HoldFor(ids("a"), Campaign)
+		if h == nil {
+			t.Fatalf("no hold, wait %v", wait)
+		}
+		holds = append(holds, h)
+	}
+	if h, wait := r.HoldFor(ids("a"), Campaign); h != nil || wait != time.Second {
+		t.Fatalf("a 4th hold: %v, wait %v", h, wait)
+	}
+	if h, _ := r.Pick(ids("a"), System, nil); h != nil {
+		t.Fatal("held slots are not counted for others")
+	}
+
+	// Sent one a second, when the 1s limit has room.
+	if ok, _ := r.Start(holds[0], Campaign); !ok {
+		t.Fatal("first not started")
+	}
+	if ok, wait := r.Start(holds[1], Campaign); ok || wait != time.Second {
+		t.Fatalf("second started in the same second: %v, wait %v", ok, wait)
+	}
+	r.Sent(holds[0])
+	c.add(time.Second)
+	if ok, _ := r.Start(holds[1], Campaign); !ok {
+		t.Fatal("second not started a second later")
+	}
+	r.Sent(holds[1])
+
+	// A released hold frees its daily slot.
+	r.Release(holds[2])
+	c.add(time.Second)
+	if h, _ := r.HoldFor(ids("a"), Campaign); h == nil {
+		t.Fatal("the released slot was not freed")
+	}
+	if u := r.Usage("a"); u[0].Used != 2 {
+		t.Fatalf("usage %+v", u)
+	}
+}
+
+func TestStartOnAGoneServer(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(3, "24h")}}})
+	h, _ := r.HoldFor(ids("a"), Campaign)
+	r2 := newReg(t, nil, c, map[string]Config{"b": {}})
+	if ok, wait := r2.Start(h, Campaign); ok || wait != 0 {
+		t.Fatalf("started on a server that is gone: %v, %v", ok, wait)
 	}
 }

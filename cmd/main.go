@@ -348,6 +348,9 @@ func main() {
 		// Close the campaign manager.
 		mgr.Close()
 
+		// Write the SMTP sending counts before the DB pool closes.
+		app.smtpLimits.Flush()
+
 		// Close the DB pool.
 		db.Close()
 

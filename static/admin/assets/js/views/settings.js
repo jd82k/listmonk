@@ -428,7 +428,10 @@ function component(settings, userRoles, listRoles) {
           u.toast(`smtp #${i + 1}: ${i18n.t('settings.smtp.useForRequired')}`, 'danger');
           return;
         }
-        form.smtp[i].limits = (form.smtp[i].limits || []).map((l) => ({ count: Number(l.count) || 0, duration: (l.duration || '').trim() }));
+        // Rows left empty are dropped; half-filled ones are refused by the server.
+        form.smtp[i].limits = (form.smtp[i].limits || [])
+          .map((l) => ({ count: Number(l.count) || 0, duration: String(l.duration ?? '').trim() }))
+          .filter((l) => l.count !== 0 || l.duration !== '');
         form.smtp[i].priority = Number(form.smtp[i].priority) || 0;
         form.smtp[i].reserve = form.smtp[i].use_for.length === 2 ? (Number(form.smtp[i].reserve) || 0) : 0;
       }
