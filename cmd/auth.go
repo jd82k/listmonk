@@ -730,7 +730,7 @@ func (a *App) doForgotPassword(c *echo.Context) error {
 	subject, body := notifs.GetTplSubject(a.i18n.T("email.forgotPassword.subject"), msg.Bytes())
 
 	// Send the email.
-	if err := a.emailMsgr.Push(models.Message{
+	if err := a.sending.system.Push(models.Message{
 		From:    a.cfg.FromEmail,
 		To:      []string{email},
 		Subject: subject,

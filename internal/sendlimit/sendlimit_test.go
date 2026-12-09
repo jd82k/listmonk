@@ -165,7 +165,7 @@ func TestPriorityThenRoundRobin(t *testing.T) {
 
 func TestReserveForSystem(t *testing.T) {
 	c := newClock()
-	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(10, "1s"), lim(5, "24h")}, Reserve: 2, Both: true}})
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(10, "1s"), lim(5, "24h")}, Reserve: 2}})
 
 	for range 3 {
 		send(t, r, Campaign, "a")
@@ -181,13 +181,13 @@ func TestReserveForSystem(t *testing.T) {
 	}
 
 	// The reserve does not apply to a server used for one kind only, nor to limits under a minute.
-	r2 := newReg(t, nil, c, map[string]Config{"b": {Limits: []Limit{lim(2, "1s")}, Reserve: 2, Both: true}})
+	r2 := newReg(t, nil, c, map[string]Config{"b": {Limits: []Limit{lim(2, "1s")}, Reserve: 2}})
 	send(t, r2, Campaign, "b")
 }
 
 func TestReserveTakingAllNeverWaits(t *testing.T) {
 	c := newClock()
-	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(5, "24h")}, Reserve: 5, Both: true}})
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(5, "24h")}, Reserve: 5}})
 	if h, wait := r.Pick(ids("a"), Campaign, nil); h != nil || wait != 0 {
 		t.Fatalf("got %v, wait %v; want none and no wait", h, wait)
 	}

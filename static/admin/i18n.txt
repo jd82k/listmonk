@@ -91,7 +91,10 @@ globals.terms.unconfirmed
 globals.terms.settings
 settings.confirmRestart
 settings.smtp.testEnterEmail
-settings.smtp.useForRequired
+settings.sending.noMembers
+settings.sending.chooseAgain
+globals.terms.messenger
+globals.terms.disabled
 campaigns.waitingForLimits
 settings.smtp.limitUsed
 

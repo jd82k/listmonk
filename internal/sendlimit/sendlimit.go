@@ -28,10 +28,6 @@ const (
 )
 
 const (
-	// UseCampaigns and UseSystem are the values of a server's "use for" setting.
-	UseCampaigns = "campaigns"
-	UseSystem    = "system"
-
 	// MaxDuration is the longest window a limit may have.
 	MaxDuration = 366 * 24 * time.Hour
 
@@ -55,7 +51,7 @@ const (
 )
 
 // ErrLimited is returned when every server that may send a message is at its limits.
-var ErrLimited = errors.New("all SMTP servers for this message have reached their sending limits")
+var ErrLimited = errors.New("every channel this message may go through has reached its sending limits")
 
 // windows says which of a server's limits waitFor looks at.
 type windows int
@@ -80,14 +76,11 @@ type Config struct {
 	Limits []Limit
 
 	// Reserve is the number of messages in every limit of a minute or longer that
-	// campaigns leave for system messages. Applies only to a server used for both.
+	// campaigns leave for other messages (system and transactional).
 	Reserve int
 
 	// Priority orders the servers: lower ones are used first.
 	Priority int
-
-	// Both is true if the server sends both campaign and system messages.
-	Both bool
 }
 
 // Usage is the count of a server's messages in one minute, as stored.
@@ -153,7 +146,6 @@ type server struct {
 	id       string
 	priority int
 	reserve  int
-	both     bool
 	windows  []*window
 	persist  bool
 	buckets  []bucket
@@ -234,7 +226,7 @@ func ValidateLimit(l Limit) error {
 // Register adds a server, or updates it if it was added before. A server with
 // limits of a minute or longer loads its counts from the store.
 func (r *Registry) Register(id string, cfg Config) error {
-	s := &server{id: id, priority: cfg.Priority, reserve: max(cfg.Reserve, 0), both: cfg.Both}
+	s := &server{id: id, priority: cfg.Priority, reserve: max(cfg.Reserve, 0)}
 
 	var longest int64
 	for _, l := range cfg.Limits {
@@ -605,7 +597,7 @@ func (w *window) long() bool {
 
 // allowed is how many messages of a kind a window lets through.
 func (s *server) allowed(w *window, kind Kind) int {
-	if kind == Campaign && s.both && w.long() {
+	if kind == Campaign && w.long() {
 		return w.max - s.reserve
 	}
 	return w.max

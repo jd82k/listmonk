@@ -175,7 +175,7 @@ test.describe('Settings', () => {
     await tab(page, 'SMTP').click();
     const server = smtpServers(page);
     await server.locator('summary').click();
-    await server.getByPlaceholder('email-primary').fill('email-primary');
+    await server.getByPlaceholder('primary').fill('primary');
     await server.getByRole('group', { name: 'Auth protocol', exact: true }).getByRole('combobox').selectOption('login');
     await server.getByRole('textbox', { name: /^Username/ }).fill('old-user');
     await server.getByLabel(/Password/).fill('old-secret');
@@ -191,7 +191,7 @@ test.describe('Settings', () => {
       await expect(server.getByRole('textbox', { name: /^Username/ })).toBeFocused();
       await expect(server.getByRole('textbox', { name: /^Username/ })).toBeEmpty();
       await expect(server.getByLabel(/Password/)).toBeEmpty();
-      await expect(server.getByPlaceholder('email-primary')).toHaveValue('email-primary');
+      await expect(server.getByPlaceholder('primary')).toHaveValue('primary');
     }
     await server.getByRole('group', { name: 'Auth protocol', exact: true }).getByRole('combobox').selectOption('none');
     await expect(server.getByRole('textbox', { name: /^Username/ })).toBeDisabled();

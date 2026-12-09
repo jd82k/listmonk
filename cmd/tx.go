@@ -10,7 +10,6 @@ import (
 
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/knadh/listmonk/internal/manager"
-	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
 )
@@ -255,7 +254,10 @@ func (a *App) validateTxMessage(m models.TxMessage) (models.TxMessage, error) {
 	}
 
 	if m.Messenger == "" {
-		m.Messenger = email.MessengerName
+		if a.sending.transactional == "" {
+			return m, echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.sending.noTransactional"))
+		}
+		m.Messenger = a.sending.transactional
 	} else if !a.manager.HasMessenger(m.Messenger) {
 		return m, echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("campaigns.fieldInvalidMessenger", "name", m.Messenger))
 	}

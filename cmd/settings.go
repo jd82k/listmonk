@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/mail"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +23,9 @@ import (
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/messenger/email"
+	"github.com/knadh/listmonk/internal/messenger/route"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/models"
@@ -55,6 +59,107 @@ type about struct {
 var (
 	reAlphaNum = regexp.MustCompile(`[^a-z0-9\-]`)
 )
+
+// sendingNames returns the names of the SMTP servers, messengers and sending
+// groups, by UUID.
+func sendingNames(s models.Settings) map[string]string {
+	out := map[string]string{}
+	for _, v := range s.SMTP {
+		out[v.UUID] = v.Name
+	}
+	for _, v := range s.Messengers {
+		out[v.UUID] = v.Name
+	}
+	for _, v := range s.SendingGroups {
+		out[v.UUID] = v.Name
+	}
+	return out
+}
+
+// sendingRenames returns the sending groups and channels renamed from the
+// current settings to the new ones, which the campaigns not finished follow at
+// the next start. It refuses to delete one that such campaigns go through, and
+// to give one a name that another still has in the running app: until it
+// restarts, campaigns would go through the other.
+func (a *App) sendingRenames(cur, set models.Settings) ([]core.Rename, error) {
+	var (
+		olds    = sendingNames(cur)
+		news    = sendingNames(set)
+		renames []core.Rename
+		removed = map[string]bool{}
+	)
+	for id, old := range olds {
+		if old == "" {
+			continue
+		}
+		n, ok := news[id]
+		if !ok {
+			removed[old] = true
+			continue
+		}
+		if n == old {
+			continue
+		}
+		if a.sending != nil {
+			if running, ok := a.sending.uuids[n]; ok && running != id {
+				return nil, echo.NewHTTPError(http.StatusBadRequest,
+					a.i18n.Ts("settings.sending.nameInUse", "name", n))
+			}
+		}
+		renames = append(renames, core.Rename{Old: old, New: n})
+	}
+	if len(removed) == 0 {
+		return renames, nil
+	}
+
+	// Campaigns still have the names they had at the last start.
+	saves, err := a.core.GetSendingRenames()
+	if err != nil {
+		return nil, err
+	}
+	camps, err := a.core.GetUnfinishedCampaigns()
+	if err != nil {
+		return nil, err
+	}
+	var inUse []string
+	for _, c := range camps {
+		if removed[core.FollowRenames(c.Messenger, saves)] && len(inUse) < 10 {
+			inUse = append(inUse, c.Name)
+		}
+	}
+	if len(inUse) > 0 {
+		return nil, echo.NewHTTPError(http.StatusBadRequest,
+			a.i18n.Ts("settings.sending.inUse", "campaigns", strings.Join(inUse, ", ")))
+	}
+	return renames, nil
+}
+
+// sanitizeName returns a sending group or channel's name as it is chosen by:
+// lowercase letters, digits and dashes, with dashes for spaces.
+func sanitizeName(s string) string {
+	s = strings.Join(strings.Fields(strings.ToLower(s)), "-")
+	return reAlphaNum.ReplaceAllString(s, "")
+}
+
+// sanitizeUUID returns a UUID as given, if it is a valid one, or a new one.
+func sanitizeUUID(s string) string {
+	if u, err := uuid.FromString(s); err == nil && u != uuid.Nil {
+		return u.String()
+	}
+	return uuid.Must(uuid.NewV4()).String()
+}
+
+// normalizeFromAddresses lowercases and trims a channel's From addresses and
+// domains, dropping empty ones.
+func normalizeFromAddresses(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, addr := range in {
+		if k := route.NormalizeAddr(addr); k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
 
 // GetSettings returns settings from the DB.
 func (a *App) GetSettings(c *echo.Context) error {
@@ -167,9 +272,13 @@ func (a *App) UpdateSettings(c *echo.Context) error {
 	if err := a.validateSettings(set); err != nil {
 		return err
 	}
+	renames, err := a.sendingRenames(cur, set)
+	if err != nil {
+		return err
+	}
 
 	// Update the settings in the DB.
-	if err := a.core.UpdateSettings(set); err != nil {
+	if err := a.core.UpdateSettings(set, renames...); err != nil {
 		return err
 	}
 
@@ -190,43 +299,36 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 		set.OIDC.Roles = cur.OIDC.Roles
 	}
 
-	// Validate and sanitize postback Messenger names along with SMTP names
-	// (where each SMTP is also considered as a standalone messenger).
-	// Duplicates are disallowed and "email" is a reserved name.
-	names := map[string]bool{email.MessengerName: true}
+	// SMTP servers, messengers and sending groups are all chosen by their names
+	// and UUIDs, so both are unique among them all.
+	var (
+		names = map[string]bool{}
+		uuids = map[string]bool{}
+	)
+	claim := func(name, id string) error {
+		if name == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.invalidMessengerName"))
+		}
+		if names[name] {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("settings.duplicateMessengerName", "name", name))
+		}
+		if uuids[id] {
+			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "uuid"))
+		}
+		names[name], uuids[id] = true, true
+		return nil
+	}
 
-	// There should be at least one enabled SMTP server for the default messenger.
-	has := false
 	for i, s := range set.SMTP {
-		if s.Enabled && !s.ExcludeFromDefault {
-			has = true
-		}
-
-		// Sanitize and normalize the SMTP server name.
-		name := reAlphaNum.ReplaceAllString(strings.ToLower(strings.TrimSpace(s.Name)), "-")
-		if name != "" {
-			if !strings.HasPrefix(name, "email-") {
-				name = "email-" + name
-			}
-
-			if _, ok := names[name]; ok {
-				return echo.NewHTTPError(http.StatusBadRequest,
-					a.i18n.Ts("settings.duplicateMessengerName", "name", name))
-			}
-
-			names[name] = true
-		}
-		if s.ExcludeFromDefault && name == "" {
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.smtp.excludeFromDefaultNameRequired"))
-		}
-		set.SMTP[i].Name = name
-
 		// Assign a UUID. The frontend only sends a password when the user explicitly
 		// changes the password. In other cases, the existing password in the DB
 		// is copied while updating the settings and the UUID is used to match
-		// the incoming array of SMTP blocks with the array in the DB.
-		if s.UUID == "" {
-			set.SMTP[i].UUID = uuid.Must(uuid.NewV4()).String()
+		// the incoming array of SMTP blocks with the array in the DB. The frontend
+		// makes one for a new server, so that a group can have it before it is saved.
+		set.SMTP[i].UUID = sanitizeUUID(s.UUID)
+		set.SMTP[i].Name = sanitizeName(s.Name)
+		if err := claim(set.SMTP[i].Name, set.SMTP[i].UUID); err != nil {
+			return err
 		}
 
 		// Ensure the HOST is trimmed of any whitespace.
@@ -237,31 +339,15 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 		// password by matching the UUID.
 		if s.Password == "" {
 			for _, c := range cur.SMTP {
-				if s.UUID == c.UUID {
+				if set.SMTP[i].UUID == c.UUID {
 					set.SMTP[i].Password = c.Password
 				}
 			}
 		}
-	}
-	if !has {
-		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.smtp.defaultRequired"))
-	}
 
-	// Normalize `from_addresses``. Values are either an e-mail address
-	// or an FQDN. Duplicate domains across server blocks are allowed
-	// (they get round-robin'd while sending).
-	for i, s := range set.SMTP {
-		if !s.Enabled {
-			continue
-		}
-
-		addrs := make([]string, 0, len(s.FromAddresses))
-		for _, addr := range s.FromAddresses {
-			if k := email.NormalizeAddr(addr); k != "" {
-				addrs = append(addrs, k)
-			}
-		}
-		set.SMTP[i].FromAddresses = addrs
+		// Values of `from_addresses` are either an e-mail address or an FQDN.
+		// Duplicates across channels are allowed (they take turns).
+		set.SMTP[i].FromAddresses = normalizeFromAddresses(s.FromAddresses)
 	}
 
 	// Always remove the trailing slash from the app root URL.
@@ -294,29 +380,42 @@ func (a *App) prepareSettings(set *models.Settings, cur models.Settings) error {
 
 	for i, m := range set.Messengers {
 		// UUID to keep track of password changes similar to the SMTP logic above.
-		if m.UUID == "" {
-			set.Messengers[i].UUID = uuid.Must(uuid.NewV4()).String()
+		set.Messengers[i].UUID = sanitizeUUID(m.UUID)
+		set.Messengers[i].Name = sanitizeName(m.Name)
+		if err := claim(set.Messengers[i].Name, set.Messengers[i].UUID); err != nil {
+			return err
 		}
 
 		if m.Password == "" {
 			for _, c := range cur.Messengers {
-				if m.UUID == c.UUID {
+				if set.Messengers[i].UUID == c.UUID {
 					set.Messengers[i].Password = c.Password
 				}
 			}
 		}
+		set.Messengers[i].FromAddresses = normalizeFromAddresses(m.FromAddresses)
+	}
 
-		name := reAlphaNum.ReplaceAllString(strings.ToLower(m.Name), "")
-		if _, ok := names[name]; ok {
-			return echo.NewHTTPError(http.StatusBadRequest,
-				a.i18n.Ts("settings.duplicateMessengerName", "name", name))
-		}
-		if len(name) == 0 {
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("settings.invalidMessengerName"))
+	// Sending groups, of the channels above, each listed once.
+	channels := maps.Clone(uuids)
+	for i, g := range set.SendingGroups {
+		set.SendingGroups[i].UUID = sanitizeUUID(g.UUID)
+		set.SendingGroups[i].Name = sanitizeName(g.Name)
+		if err := claim(set.SendingGroups[i].Name, set.SendingGroups[i].UUID); err != nil {
+			return err
 		}
 
-		set.Messengers[i].Name = name
-		names[name] = true
+		members := make([]string, 0, len(g.Members))
+		for _, id := range g.Members {
+			if !channels[id] {
+				return echo.NewHTTPError(http.StatusBadRequest,
+					a.i18n.Ts("settings.sending.unknownMember", "name", set.SendingGroups[i].Name))
+			}
+			if !slices.Contains(members, id) {
+				members = append(members, id)
+			}
+		}
+		set.SendingGroups[i].Members = members
 	}
 
 	// S3 password?
@@ -416,12 +515,16 @@ func (a *App) UpdateSettingsByKey(c *echo.Context) error {
 	if err := a.validateSettings(set); err != nil {
 		return err
 	}
+	renames, err := a.sendingRenames(cur, set)
+	if err != nil {
+		return err
+	}
 
 	values, err := settingsVals(set)
 	if err != nil {
 		return err
 	}
-	if err := a.core.UpdateSettingsByKey(key, values[key]); err != nil {
+	if err := a.core.UpdateSettingsByKey(key, values[key], renames...); err != nil {
 		return err
 	}
 
@@ -533,11 +636,12 @@ func (a *App) TestSMTPSettings(c *echo.Context) error {
 	req.MaxConns = 1
 	req.IdleTimeout = time.Second * 2
 	req.PoolWaitTimeout = time.Second * 2
-	msgr, err := email.New("", req)
+	msgr, err := email.New(req)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest,
 			a.i18n.Ts("globals.messages.errorCreating", "name", "SMTP", "error", err.Error()))
 	}
+	defer msgr.Close()
 
 	// Render the test email template body.
 	var b bytes.Buffer
@@ -558,20 +662,13 @@ func (a *App) TestSMTPSettings(c *echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{a.bufLog.Lines()})
 }
 
-// GetSMTPUsage returns how much of each of its sending limits every enabled SMTP
-// server has used, by the server's UUID.
+// GetSMTPUsage returns how much of each of its sending limits every enabled
+// channel (SMTP server or messenger) has used, by the channel's UUID.
 func (a *App) GetSMTPUsage(c *echo.Context) error {
 	out := map[string][]sendlimit.WindowUsage{}
-	for _, item := range ko.Slices("smtp") {
-		if !item.Bool("enabled") {
-			continue
-		}
-		var s email.Server
-		if err := item.UnmarshalWithConf("", &s, koanf.UnmarshalConf{Tag: "json"}); err != nil || s.UUID == "" {
-			continue
-		}
-		if u := a.smtpLimits.Usage(email.ServerID(s)); len(u) > 0 {
-			out[s.UUID] = u
+	for _, ch := range a.sending.channels {
+		if u := a.sending.limits.Usage(ch.ID); len(u) > 0 {
+			out[ch.ID] = u
 		}
 	}
 

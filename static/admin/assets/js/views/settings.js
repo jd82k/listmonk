@@ -27,6 +27,19 @@ const OIDC_PROVIDERS = {
   apple: 'https://appleid.apple.com',
 };
 
+// newUUID returns a random UUID, so that a new SMTP server, messenger or sending
+// group can be chosen before it is saved. crypto.randomUUID() needs HTTPS.
+function newUUID() {
+  if (window.crypto.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  const b = window.crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 function isDummy(pwd) {
   return !pwd || (pwd.match(/•/g) || []).length === pwd.length;
 }
@@ -63,15 +76,24 @@ function component(settings, userRoles, listRoles) {
       d.smtp[i].showHeaders = false;
       d.smtp[i].open = !!openState.smtp?.[i];
 
-      // Sending: no "use for" is both kinds.
-      if (!d.smtp[i].use_for?.length) d.smtp[i].use_for = ['campaigns', 'system'];
+      d.smtp[i].uuid ||= newUUID();
+      d.smtp[i].from_addresses ||= [];
       d.smtp[i].priority ??= 1;
       d.smtp[i].limits ||= [];
       d.smtp[i].reserve ??= 0;
     }
 
     // Messengers render as collapsible accordions too.
-    (d.messengers || []).forEach((m, i) => { m.open = !!openState.messengers?.[i]; });
+    (d.messengers || []).forEach((m, i) => {
+      m.open = !!openState.messengers?.[i];
+      m.uuid ||= newUUID();
+      m.from_addresses ||= [];
+    });
+
+    // Sending groups, of the channels' UUIDs.
+    d['sending.groups'] = (d['sending.groups'] || []).map((g, i) => ({
+      ...g, members: g.members || [], open: !!openState['sending.groups']?.[i],
+    }));
 
     // One sender per line.
     d['app.from_email'] = (d['app.from_email'] || []).join('\n');
@@ -266,14 +288,64 @@ function component(settings, userRoles, listRoles) {
     },
 
     // ===============
+    // Sending groups.
+
+    // Every SMTP server and messenger, which groups and the three choices can have.
+    get sendingChannels() {
+      return [
+        ...this.form.smtp.map((s) => ({ uuid: s.uuid, name: s.name || s.host, type: 'smtp', enabled: s.enabled })),
+        ...this.form.messengers.map((m) => ({ uuid: m.uuid, name: m.name, type: 'messenger', enabled: m.enabled })),
+      ];
+    },
+
+    // "resend (SMTP)", "sms (messenger, disabled)".
+    channelLabel(c) {
+      const kind = c.type === 'smtp' ? 'SMTP' : i18n.tc('globals.terms.messenger', 1).toLowerCase();
+      const off = c.enabled ? '' : `, ${i18n.t('globals.terms.disabled').toLowerCase()}`;
+      return `${c.name || '…'} (${kind}${off})`;
+    },
+
+    groupSummary(g) {
+      const names = this.sendingChannels.filter((c) => g.members.includes(c.uuid)).map((c) => c.name);
+      return names.length ? names.join(', ') : i18n.t('settings.sending.noMembers');
+    },
+
+    addGroup() {
+      this.form['sending.groups'].push({ uuid: newUUID(), name: '', members: [], open: true });
+      this.$nextTick(() => {
+        const items = document.querySelectorAll('.sending-groups input[placeholder="newsletter"]');
+        items[items.length - 1]?.focus();
+      });
+    },
+
+    async removeGroup(n) {
+      if (!(await u.confirm())) {
+        return;
+      }
+      this.removeFromGroups(this.form['sending.groups'][n].uuid);
+      this.form['sending.groups'].splice(n, 1);
+    },
+
+    // A deleted channel or group leaves the groups it was in and is no longer chosen.
+    removeFromGroups(uuid) {
+      this.form['sending.groups'].forEach((g) => { g.members = g.members.filter((m) => m !== uuid); });
+      ['sending.system', 'sending.transactional', 'sending.campaigns'].forEach((k) => {
+        if (this.form[k] === uuid) {
+          this.form[k] = '';
+          u.toast(i18n.t('settings.sending.chooseAgain'), 'warning');
+        }
+      });
+    },
+
+    // ===============
     // SMTP.
     addSMTP() {
       this.form.smtp.push({
-        name: '', enabled: true, exclude_from_default: false, host: '', hello_hostname: '', port: 587, auth_protocol: 'none',
+        uuid: newUUID(), name: '', enabled: true, host: '', hello_hostname: '', port: 587, auth_protocol: 'none',
         username: '', password: '', email_headers: [], strEmailHeaders: '[]', showHeaders: false,
         from_addresses: [], max_conns: 10, max_msg_retries: 2, msg_retry_delay: '10ms',
         idle_timeout: '15s', wait_timeout: '5s', tls_type: 'STARTTLS', tls_skip_verify: false,
-        use_for: ['campaigns', 'system'], priority: 1, limits: [], reserve: 0,
+        priority: 1, limits: [], reserve: 0,
         open: true,
       });
       this.$nextTick(() => {
@@ -286,6 +358,7 @@ function component(settings, userRoles, listRoles) {
       if (!(await u.confirm())) {
         return;
       }
+      this.removeFromGroups(this.form.smtp[n].uuid);
       this.form.smtp.splice(n, 1);
     },
 
@@ -364,8 +437,8 @@ function component(settings, userRoles, listRoles) {
     // Messengers.
     addMessenger() {
       this.form.messengers.push({
-        enabled: true, root_url: '', name: '', username: '', password: '',
-        max_conns: 25, max_msg_retries: 2, timeout: '5s', open: true,
+        uuid: newUUID(), enabled: true, root_url: '', name: '', username: '', password: '',
+        max_conns: 25, max_msg_retries: 2, timeout: '5s', from_addresses: [], open: true,
       });
       this.$nextTick(() => {
         const items = document.querySelectorAll('.messengers input[placeholder="mymessenger"]');
@@ -377,6 +450,7 @@ function component(settings, userRoles, listRoles) {
       if (!(await u.confirm())) {
         return;
       }
+      this.removeFromGroups(this.form.messengers[n].uuid);
       this.form.messengers.splice(n, 1);
     },
 
@@ -418,16 +492,12 @@ function component(settings, userRoles, listRoles) {
         form.smtp[i].email_headers = (form.smtp[i].strEmailHeaders && form.smtp[i].strEmailHeaders !== '[]')
           ? JSON.parse(form.smtp[i].strEmailHeaders) : [];
 
-        if (form.smtp[i].enabled && !form.smtp[i].use_for?.length) {
-          u.toast(`smtp #${i + 1}: ${i18n.t('settings.smtp.useForRequired')}`, 'danger');
-          return;
-        }
         // Rows left empty are dropped; half-filled ones are refused by the server.
         form.smtp[i].limits = (form.smtp[i].limits || [])
           .map((l) => ({ count: Number(l.count) || 0, duration: String(l.duration ?? '').trim() }))
           .filter((l) => l.count !== 0 || l.duration !== '');
         form.smtp[i].priority = Number(form.smtp[i].priority) || 0;
-        form.smtp[i].reserve = form.smtp[i].use_for.length === 2 ? (Number(form.smtp[i].reserve) || 0) : 0;
+        form.smtp[i].reserve = form.smtp[i].limits.length ? (Number(form.smtp[i].reserve) || 0) : 0;
       }
 
       // Bounce mailboxes.
@@ -489,7 +559,9 @@ function component(settings, userRoles, listRoles) {
       });
 
       // Strip display-only fields.
-      form.smtp.forEach((s) => { delete s.strEmailHeaders; delete s.showHeaders; });
+      form.smtp.forEach((s) => { delete s.strEmailHeaders; delete s.showHeaders; delete s.open; });
+      form.messengers.forEach((m) => { delete m.open; });
+      form['sending.groups'].forEach((g) => { delete g.open; });
 
       try {
         await api('settings', '/settings', 'PUT', form);

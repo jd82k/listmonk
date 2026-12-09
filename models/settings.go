@@ -107,32 +107,27 @@ type Settings struct {
 	} `json:"upload.s3"`
 
 	SMTP []struct {
-		Name               string              `json:"name"`
-		UUID               string              `json:"uuid"`
-		Enabled            bool                `json:"enabled"`
-		Host               string              `json:"host"`
-		HelloHostname      string              `json:"hello_hostname"`
-		Port               int                 `json:"port"`
-		AuthProtocol       string              `json:"auth_protocol"`
-		Username           string              `json:"username"`
-		Password           string              `json:"password,omitempty"`
-		EmailHeaders       []map[string]string `json:"email_headers"`
-		MaxConns           int                 `json:"max_conns"`
-		MaxMsgRetries      int                 `json:"max_msg_retries"`
-		MsgRetryDelay      string              `json:"msg_retry_delay"`
-		IdleTimeout        string              `json:"idle_timeout"`
-		WaitTimeout        string              `json:"wait_timeout"`
-		TLSType            string              `json:"tls_type"`
-		TLSSkipVerify      bool                `json:"tls_skip_verify"`
-		FromAddresses      []string            `json:"from_addresses"`
-		ExcludeFromDefault bool                `json:"exclude_from_default"`
-		UseFor             []string            `json:"use_for"`
-		Priority           int                 `json:"priority"`
-		Limits             []struct {
-			Count    int    `json:"count"`
-			Duration string `json:"duration"`
-		} `json:"limits"`
-		Reserve int `json:"reserve"`
+		Name          string              `json:"name"`
+		UUID          string              `json:"uuid"`
+		Enabled       bool                `json:"enabled"`
+		Host          string              `json:"host"`
+		HelloHostname string              `json:"hello_hostname"`
+		Port          int                 `json:"port"`
+		AuthProtocol  string              `json:"auth_protocol"`
+		Username      string              `json:"username"`
+		Password      string              `json:"password,omitempty"`
+		EmailHeaders  []map[string]string `json:"email_headers"`
+		MaxConns      int                 `json:"max_conns"`
+		MaxMsgRetries int                 `json:"max_msg_retries"`
+		MsgRetryDelay string              `json:"msg_retry_delay"`
+		IdleTimeout   string              `json:"idle_timeout"`
+		WaitTimeout   string              `json:"wait_timeout"`
+		TLSType       string              `json:"tls_type"`
+		TLSSkipVerify bool                `json:"tls_skip_verify"`
+		FromAddresses []string            `json:"from_addresses"`
+		Priority      int                 `json:"priority"`
+		Limits        []ChannelLimit      `json:"limits"`
+		Reserve       int                 `json:"reserve"`
 	} `json:"smtp"`
 
 	Messengers []struct {
@@ -145,7 +140,20 @@ type Settings struct {
 		MaxConns      int    `json:"max_conns"`
 		Timeout       string `json:"timeout"`
 		MaxMsgRetries int    `json:"max_msg_retries"`
+
+		FromAddresses []string `json:"from_addresses"`
 	} `json:"messengers"`
+
+	// SendingGroups are the sending groups of channels (SMTP servers and
+	// messengers) that campaigns and messages can be sent through.
+	SendingGroups []SendingGroup `json:"sending.groups"`
+
+	// The UUIDs of the sending group or channel that system e-mails and
+	// transactional messages that choose none are sent through, and that new
+	// campaigns start with.
+	SendingSystem        string `json:"sending.system"`
+	SendingTransactional string `json:"sending.transactional"`
+	SendingCampaigns     string `json:"sending.campaigns"`
 
 	BounceEnabled        bool `json:"bounce.enabled"`
 	BounceEnableWebhooks bool `json:"bounce.webhooks_enabled"`
@@ -207,4 +215,18 @@ type Settings struct {
 	AdminCustomJS   string `json:"appearance.admin.custom_js"`
 	PublicCustomCSS string `json:"appearance.public.custom_css"`
 	PublicCustomJS  string `json:"appearance.public.custom_js"`
+}
+
+// ChannelLimit is a sending limit of a channel: at most Count messages in any Duration.
+type ChannelLimit struct {
+	Count    int    `json:"count"`
+	Duration string `json:"duration"`
+}
+
+// SendingGroup is a named group of channels (SMTP servers and messengers),
+// referred to by their UUIDs. A channel can be in many groups.
+type SendingGroup struct {
+	UUID    string   `json:"uuid"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
 }

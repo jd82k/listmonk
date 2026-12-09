@@ -6,10 +6,12 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/i18n"
 	"github.com/knadh/listmonk/models"
 )
@@ -146,31 +148,37 @@ func TestSettingsValidation(t *testing.T) {
 		s.SMTP[1].IdleTimeout = ""
 		s.SMTP[1].MaxConns = 0
 	}, "")
-	type smtpLimit = struct {
-		Count    int    `json:"count"`
-		Duration string `json:"duration"`
+	lim := func(count int, dur string) models.ChannelLimit {
+		return models.ChannelLimit{Count: count, Duration: dur}
 	}
 	f(func(s *models.Settings) {
-		s.SMTP[0].UseFor = []string{"campaigns"}
 		s.SMTP[0].Priority = 2
-		s.SMTP[0].Limits = []smtpLimit{{10, "1s"}, {100, "24h"}, {3000, "30d"}}
+		s.SMTP[0].Limits = []models.ChannelLimit{lim(10, "1s"), lim(100, "24h"), lim(3000, "30d")}
 		s.SMTP[0].Reserve = 99
 	}, "")
-	f(func(s *models.Settings) { s.SMTP[0].UseFor = []string{"newsletters"} }, "smtp[0].use_for[0]")
 	f(func(s *models.Settings) { s.SMTP[0].Priority = -1 }, "smtp[0].priority")
-	f(func(s *models.Settings) { s.SMTP[0].Limits = []smtpLimit{{0, "24h"}} }, "smtp[0].limits[0]")
-	f(func(s *models.Settings) { s.SMTP[0].Limits = []smtpLimit{{10, "1s"}, {10, "1w"}} }, "smtp[0].limits[1]")
-	f(func(s *models.Settings) { s.SMTP[0].Limits = make([]smtpLimit, 11) }, "smtp[0].limits")
-	// The reserve must leave campaigns some of every limit of a minute or longer, on a server that sends both.
+	f(func(s *models.Settings) { s.SMTP[0].Limits = []models.ChannelLimit{lim(0, "24h")} }, "smtp[0].limits[0]")
+	f(func(s *models.Settings) { s.SMTP[0].Limits = []models.ChannelLimit{lim(10, "1s"), lim(10, "1w")} }, "smtp[0].limits[1]")
+	f(func(s *models.Settings) { s.SMTP[0].Limits = make([]models.ChannelLimit, 11) }, "smtp[0].limits")
+	// The reserve must leave campaigns some of every limit of a minute or longer.
 	f(func(s *models.Settings) {
-		s.SMTP[0].Limits = []smtpLimit{{5, "1s"}, {100, "24h"}}
+		s.SMTP[0].Limits = []models.ChannelLimit{lim(5, "1s"), lim(100, "24h")}
 		s.SMTP[0].Reserve = 100
 	}, "smtp[0].reserve")
 	f(func(s *models.Settings) {
-		s.SMTP[0].Limits = []smtpLimit{{5, "1s"}, {100, "24h"}}
+		s.SMTP[0].Limits = []models.ChannelLimit{lim(5, "1s"), lim(100, "24h")}
 		s.SMTP[0].Reserve = 5
 	}, "")
 	f(func(s *models.Settings) { s.SMTP[0].Reserve = -1 }, "smtp[0].reserve")
+	f(func(s *models.Settings) { s.SMTP[0].Name = "" }, "smtp[0].name")
+	f(func(s *models.Settings) { s.SendingGroups[0].Name = "" }, "sending.groups[0].name")
+	f(func(s *models.Settings) {
+		s.SendingGroups[0].Members = []string{"0b3c8a52-5e0d-4b47-9a59-2a8e3f8e1cff"}
+	}, "sending.groups[0].members[0]")
+	f(func(s *models.Settings) { s.SendingSystem = "" }, "sending.system")
+	f(func(s *models.Settings) { s.SendingCampaigns = "0b3c8a52-5e0d-4b47-9a59-2a8e3f8e1cff" }, "sending.campaigns")
+	// A single channel, of either kind, can be chosen in place of a group.
+	f(func(s *models.Settings) { s.SendingTransactional = s.SMTP[1].UUID }, "")
 	f(func(s *models.Settings) { v := s.BounceActions["hard"]; v.Count = 0; s.BounceActions["hard"] = v }, "bounce.actions.hard.count")
 	f(func(s *models.Settings) { delete(s.BounceActions, "soft") }, "bounce.actions.soft")
 	f(func(s *models.Settings) {
@@ -227,7 +235,6 @@ func TestSettingsDurations(t *testing.T) {
 func TestSettingsPreparation(t *testing.T) {
 	a := settingsTestApp(t)
 	cur := defaultSettings(t)
-	cur.SMTP[0].UUID = "acbd1234-1111-4111-8111-111111111111"
 	cur.SMTP[0].Password = "secret"
 	cur.OIDC.ClientSecret = "oidc-secret"
 	cur.OIDC.Roles = []models.OIDCRoleMapping{{Claim: "groups", Match: "staff"}}
@@ -245,7 +252,7 @@ func TestSettingsPreparation(t *testing.T) {
 	s := f(func(s *models.Settings) {
 		s.SMTP[0].UUID = cur.SMTP[0].UUID
 		s.SMTP[0].Password = ""
-		s.SMTP[0].Name = " Main "
+		s.SMTP[0].Name = " Primary Server "
 		s.SMTP[0].Host = " smtp.example.com "
 		s.OIDC.Roles = nil
 		s.UploadExtensions = []string{" .PNG "}
@@ -253,7 +260,7 @@ func TestSettingsPreparation(t *testing.T) {
 	if s.SMTP[0].Password != "secret" || s.OIDC.ClientSecret != "oidc-secret" || !reflect.DeepEqual(s.OIDC.Roles, cur.OIDC.Roles) {
 		t.Fatal("omitted secrets or role mappings were lost")
 	}
-	if s.SMTP[0].Name != "email-main" || s.SMTP[0].Host != "smtp.example.com" || s.UploadExtensions[0] != "png" {
+	if s.SMTP[0].Name != "primary-server" || s.SMTP[0].Host != "smtp.example.com" || s.UploadExtensions[0] != "png" {
 		t.Fatal("settings were not normalized")
 	}
 	s = f(func(s *models.Settings) { s.OIDC.Roles = []models.OIDCRoleMapping{} }, false)
@@ -261,7 +268,72 @@ func TestSettingsPreparation(t *testing.T) {
 		t.Fatal("explicit empty mapping was not retained")
 	}
 	f(func(s *models.Settings) { s.SMTP[0].Name = "a b"; s.SMTP[1].Name = "a-b" }, true)
-	f(func(s *models.Settings) { s.SMTP[0].Enabled = false }, true)
+
+	// Names and UUIDs are unique across SMTP servers, messengers and groups.
+	f(func(s *models.Settings) { s.SMTP[0].Name = "Main" }, true)
+	f(func(s *models.Settings) { s.SendingGroups[0].UUID = s.SMTP[1].UUID }, true)
+	f(func(s *models.Settings) {
+		json.Unmarshal([]byte(`[{"name":"Gmail"}]`), &s.Messengers)
+	}, true)
+
+	// A group's members are channels, each listed once.
+	f(func(s *models.Settings) { s.SendingGroups[0].Members = []string{"nope"} }, true)
+	s = f(func(s *models.Settings) {
+		s.SendingGroups[0].Members = []string{s.SMTP[0].UUID, s.SMTP[1].UUID, s.SMTP[0].UUID}
+	}, false)
+	if len(s.SendingGroups[0].Members) != 2 {
+		t.Fatalf("duplicate members were kept: %v", s.SendingGroups[0].Members)
+	}
+
+	// A new item without a valid UUID gets one.
+	s = f(func(s *models.Settings) { s.SendingGroups[0].UUID = "" }, false)
+	if s.SendingGroups[0].UUID == "" {
+		t.Fatal("no UUID was assigned")
+	}
+}
+
+func TestSendingRenames(t *testing.T) {
+	a := settingsTestApp(t)
+	cur := defaultSettings(t)
+	set := defaultSettings(t)
+	set.SMTP[0].Name = "primary"
+	set.SendingGroups[0].Name = "newsletter"
+	got, err := a.sendingRenames(cur, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(got, func(a, b core.Rename) int { return strings.Compare(a.Old, b.Old) })
+	want := []core.Rename{{Old: "main", New: "newsletter"}, {Old: "yoursite", New: "primary"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	// A name the running app still gives another group or channel is refused
+	// until it restarts; giving one back its running name is not.
+	a.sending = &sending{uuids: map[string]string{"main": cur.SendingGroups[0].UUID, "yoursite": cur.SMTP[0].UUID}}
+	set = defaultSettings(t)
+	set.SMTP[1].Name = "main"
+	set.SendingGroups[0].Name = "news"
+	if _, err := a.sendingRenames(cur, set); err == nil {
+		t.Fatal("a running name was given to another channel")
+	}
+	cur2 := defaultSettings(t)
+	cur2.SendingGroups[0].Name = "news"
+	if _, err := a.sendingRenames(cur2, defaultSettings(t)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFollowRenames(t *testing.T) {
+	saves := [][]core.Rename{
+		{{Old: "main", New: "a"}, {Old: "b", New: "main"}},
+		{{Old: "a", New: "c"}},
+	}
+	for in, want := range map[string]string{"main": "c", "b": "main", "a": "c", "x": "x"} {
+		if got := core.FollowRenames(in, saves); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+	}
 }
 
 func TestSettingsSingleKey(t *testing.T) {
@@ -339,7 +411,7 @@ func TestSettingsIntegrations(t *testing.T) {
 	f("bounce.azure", `{"enabled":true,"shared_secret":"secret"}`, "")
 	f("bounce.azure", `{"shared_secret_header":"X Bad Header"}`, "bounce.azure.shared_secret_header")
 	f("bounce.ses", `{"topic_arns":["arn:aws:sns:ap-south-1:123456789012:bounces"]}`, "")
-	f("smtp", `[{"enabled":false,"from_addresses":["Display <user@example.com>"]}]`, "smtp[0].from_addresses[0]")
+	f("smtp", `[{"name":"x","enabled":false,"from_addresses":["Display <user@example.com>"]}]`, "smtp[0].from_addresses[0]")
 }
 
 func TestSettingsCompatibility(t *testing.T) {

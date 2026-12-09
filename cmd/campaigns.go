@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
-	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
@@ -513,7 +512,7 @@ func (a *App) CreateCampaign(c *echo.Context) error {
 	}
 
 	if o.Messenger == "" {
-		o.Messenger = email.MessengerName
+		o.Messenger = a.sending.campaigns
 	}
 
 	// Validate.
@@ -925,12 +924,7 @@ func (a *App) validateCampaignFields(c campReq) (campReq, error) {
 	}
 
 	if !a.manager.HasMessenger(c.Messenger) {
-		// If it's a specific SMTP, but it's no longer available (removed/disabled), fall back to general email messenger.
-		if strings.HasPrefix(c.Messenger, "email-") {
-			c.Messenger = email.MessengerName
-		} else {
-			return c, errors.New(a.i18n.Ts("campaigns.fieldInvalidMessenger", "name", c.Messenger))
-		}
+		return c, errors.New(a.i18n.Ts("campaigns.fieldInvalidMessenger", "name", c.Messenger))
 	}
 
 	camp := models.Campaign{Body: c.Body, TemplateBody: tplTag}
