@@ -352,7 +352,7 @@ var mcpTools = []mcpTool{
 			{"subject", "string", "Overrides the template subject", false},
 			{"from_email", "string", "From address", false},
 			{"content_type", "string", "html|markdown|plain", false},
-			{"messenger", "string", "Messenger. Defaults to email", false},
+			{"messenger", "string", "Sending group, SMTP server or messenger, by name. Defaults to the one set for transactional emails", false},
 		},
 	},
 }

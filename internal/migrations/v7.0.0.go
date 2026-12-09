@@ -81,20 +81,6 @@ func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger
         VALUES ('internal.secret_key', TO_JSONB(ENCODE(GEN_RANDOM_BYTES(32), 'hex')))
         ON CONFLICT (key) DO NOTHING;
 
-        -- Add exclude_from_default field to all SMTP servers.
-        UPDATE settings
-        SET value = (
-            SELECT JSONB_AGG(
-                JSONB_SET(v, '{exclude_from_default}', COALESCE(v->'exclude_from_default', 'false'::JSONB))
-                ORDER BY ord
-            )
-            FROM JSONB_ARRAY_ELEMENTS(value) WITH ORDINALITY AS t(v, ord)
-        )
-        WHERE key = 'smtp' AND EXISTS (
-            SELECT 1 FROM JSONB_ARRAY_ELEMENTS(value) AS v
-            WHERE NOT (v ? 'exclude_from_default')
-        );
-
         -- Preserve the existing OIDC redirect URL.
         UPDATE settings SET value = JSONB_SET(value, '{redirect_url}', (
             SELECT TO_JSONB(RTRIM(value#>>'{}', '/') || '/auth/oidc')
@@ -139,6 +125,12 @@ func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger
         );
         CREATE INDEX IF NOT EXISTS idx_smtp_usage_minute ON smtp_usage(minute);
 	`); err != nil {
+		return err
+	}
+
+	// Sending groups of SMTP servers and messengers, in place of the default
+	// "email" messenger.
+	if err := addSendingGroups(db); err != nil {
 		return err
 	}
 

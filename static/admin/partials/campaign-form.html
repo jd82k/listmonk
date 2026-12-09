@@ -43,7 +43,11 @@
 				<label data-field for="messenger">
 					{{ $root.L.Tc "globals.terms.messenger" 1 }}
 					<select id="messenger" name="messenger" x-model="form.messenger" :disabled="!canEdit" required>
-						{{- range $root.ConfigJS.Messengers }}<option value="{{ . }}">{{ . }}</option>{{ end }}
+						{{- range $type := list "group" "smtp" "messenger" }}
+						<optgroup label="{{ if eq $type "group" }}{{ $root.L.T "settings.sending.groups" }}{{ else if eq $type "smtp" }}{{ $root.L.T "settings.sending.smtpServers" }}{{ else }}{{ $root.L.Tc "globals.terms.messenger" 2 }}{{ end }}">
+							{{- range $root.ConfigJS.Messengers }}{{ if eq .Type $type }}<option value="{{ .Name }}">{{ .Name }}</option>{{ end }}{{ end }}
+						</optgroup>
+						{{- end }}
 					</select>
 				</label>
 

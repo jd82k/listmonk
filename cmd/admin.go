@@ -29,7 +29,8 @@ type serverConfig struct {
 		IndividualTracking bool `json:"individual_tracking"`
 	} `json:"privacy"`
 	MediaProvider string          `json:"media_provider"`
-	Messengers    []string        `json:"messengers"`
+	Messengers    []sendingOption `json:"messengers"`
+	Messenger     string          `json:"messenger"`
 	Langs         []i18nLang      `json:"langs"`
 	Lang          string          `json:"lang"`
 	Permissions   json.RawMessage `json:"permissions"`
@@ -37,6 +38,12 @@ type serverConfig struct {
 	NeedsRestart  bool            `json:"needs_restart"`
 	HasLegacyUser bool            `json:"has_legacy_user"`
 	Version       string          `json:"version"`
+}
+
+// sendingOption is a sending group or channel that campaigns can go through.
+type sendingOption struct {
+	Name string `json:"name"`
+	Type string `json:"type"` // group, smtp or messenger
 }
 
 func (a *App) makeServerConfig() (serverConfig, error) {
@@ -88,10 +95,13 @@ func (a *App) makeServerConfig() (serverConfig, error) {
 	}
 	out.Langs = langList
 
-	out.Messengers = make([]string, 0, len(a.messengers))
+	// The sending groups and channels campaigns can go through, and the one new
+	// campaigns start with.
+	out.Messengers = make([]sendingOption, 0, len(a.messengers))
 	for _, m := range a.messengers {
-		out.Messengers = append(out.Messengers, m.Name())
+		out.Messengers = append(out.Messengers, sendingOption{Name: m.Name(), Type: a.sending.types[m.Name()]})
 	}
+	out.Messenger = a.sending.campaigns
 
 	a.Lock()
 	out.NeedsRestart = a.needsRestart

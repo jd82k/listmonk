@@ -21,7 +21,6 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -51,8 +50,6 @@ import (
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/internal/media/providers/filesystem"
 	"github.com/knadh/listmonk/internal/media/providers/s3"
-	"github.com/knadh/listmonk/internal/messenger/email"
-	"github.com/knadh/listmonk/internal/messenger/postback"
 	"github.com/knadh/listmonk/internal/notifs"
 	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/internal/subimporter"
@@ -802,112 +799,6 @@ func (s smtpUsageStore) PruneUsage(before time.Time) error {
 	return err
 }
 
-// initSMTPMessenger initializes the combined and individual SMTP messengers, and
-// the sending counts their servers share.
-func initSMTPMessengers() ([]manager.Messenger, *sendlimit.Registry) {
-	var (
-		servers = []email.Server{}
-		out     = []manager.Messenger{}
-		limits  = sendlimit.New(smtpUsageStore{q: queries}, lo)
-	)
-
-	// Load the config for multiple SMTP servers.
-	for _, item := range ko.Slices("smtp") {
-		if !item.Bool("enabled") {
-			continue
-		}
-
-		// Read the SMTP config.
-		var s email.Server
-		if err := item.UnmarshalWithConf("", &s, koanf.UnmarshalConf{Tag: "json"}); err != nil {
-			lo.Fatalf("error reading SMTP config: %v", err)
-		}
-
-		if item.Bool("exclude_from_default") {
-			if s.Name == "" {
-				lo.Println("warning: SMTP server excluded from default has no name and cannot be selected")
-			}
-		} else {
-			servers = append(servers, s)
-		}
-		lo.Printf("initialized email (SMTP) messenger: %s@%s", item.String("username"), item.String("host"))
-
-		// If the server has a name, initialize it as a standalone e-mail messenger
-		// allowing campaigns to select individual SMTPs. In the UI and config, it'll appear as `email / $name`.
-		if s.Name != "" {
-			msgr, err := email.NewWithLimits(s.Name, limits, s)
-			if err != nil {
-				lo.Fatalf("error initializing e-mail messenger: %v", err)
-			}
-			out = append(out, msgr)
-		}
-	}
-
-	if len(servers) == 0 {
-		lo.Println("warning: no SMTP servers available for the default email messenger")
-	} else {
-		// Messages of a kind no server is used for go through all of them.
-		for _, kind := range []string{sendlimit.UseCampaigns, sendlimit.UseSystem} {
-			if !slices.ContainsFunc(servers, func(s email.Server) bool {
-				return len(s.UseFor) == 0 || slices.Contains(s.UseFor, kind)
-			}) {
-				lo.Printf("warning: no default SMTP server is used for %s messages. they are sent through all of them", kind)
-			}
-		}
-	}
-
-	// Initialize the 'email' messenger with the default SMTP servers.
-	msgr, err := email.NewWithLimits(email.MessengerName, limits, servers...)
-	if err != nil {
-		lo.Fatalf("error initializing e-mail messenger: %v", err)
-	}
-
-	// Prepend the default "email" messenger before the named servers.
-	out = append([]manager.Messenger{msgr}, out...)
-
-	// Delete the counts no limit needs any more, and write new ones in batches.
-	limits.Prune()
-	go limits.Run()
-
-	return out, limits
-}
-
-// initPostbackMessengers initializes and returns all the enabled
-// HTTP postback messenger backends.
-func initPostbackMessengers(ko *koanf.Koanf) []manager.Messenger {
-	items := ko.Slices("messengers")
-	if len(items) == 0 {
-		return nil
-	}
-
-	var out []manager.Messenger
-	for _, item := range items {
-		if !item.Bool("enabled") {
-			continue
-		}
-
-		// Read the Postback server config.
-		var (
-			name = item.String("name")
-			o    postback.Options
-		)
-		if err := item.UnmarshalWithConf("", &o, koanf.UnmarshalConf{Tag: "json"}); err != nil {
-			lo.Fatalf("error reading Postback config: %v", err)
-		}
-
-		// Initialize the Messenger.
-		p, err := postback.New(o)
-		if err != nil {
-			lo.Fatalf("error initializing Postback messenger %s: %v", name, err)
-		}
-		out = append(out, p)
-
-		lo.Printf("loaded Postback messenger: %s", name)
-	}
-
-	return out
-}
-
 // initMediaStore initializes Upload manager with a custom backend.
 func initMediaStore(ko *koanf.Koanf) media.Store {
 	switch provider := ko.String("upload.provider"); provider {
@@ -944,7 +835,7 @@ func initMediaStore(ko *koanf.Koanf) media.Store {
 }
 
 // initNotifs initializes the notifier with the system e-mail templates.
-func initNotifs(fs stuffbin.FileSystem, i *i18n.I18n, em *email.Emailer, u *UrlConfig, ko *koanf.Koanf) {
+func initNotifs(fs stuffbin.FileSystem, i *i18n.I18n, em notifs.Messenger, u *UrlConfig, ko *koanf.Koanf) {
 	tpls, err := stuffbin.ParseTemplatesGlob(initTplFuncs(i, u), fs, "/static/email-templates/*.html")
 	if err != nil {
 		lo.Fatalf("error parsing e-mail notif templates: %v", err)

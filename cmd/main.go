@@ -25,8 +25,6 @@ import (
 	"github.com/knadh/listmonk/internal/i18n"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/media"
-	"github.com/knadh/listmonk/internal/messenger/email"
-	"github.com/knadh/listmonk/internal/sendlimit"
 	"github.com/knadh/listmonk/internal/subimporter"
 	"github.com/knadh/listmonk/internal/throttle"
 	"github.com/knadh/listmonk/models"
@@ -44,8 +42,7 @@ type App struct {
 	core       *core.Core
 	manager    *manager.Manager
 	messengers []manager.Messenger
-	emailMsgr  manager.Messenger
-	smtpLimits *sendlimit.Registry
+	sending    *sending
 	importer   *subimporter.Importer
 	auth       *auth.Auth
 	media      media.Store
@@ -227,8 +224,8 @@ func main() {
 		core = initCore(fbOptinNotify, queries, db, i18n, ko)
 
 		// Initialize all messengers, SMTP and postback.
-		smtpMsgrs, smtpLimits = initSMTPMessengers()
-		msgrs                 = append(smtpMsgrs, initPostbackMessengers(ko)...)
+		sending = initSending(ko)
+		msgrs   = sending.messengers()
 
 		// Campaign manager.
 		mgr = initCampaignManager(msgrs, queries, urlCfg, core, media, i18n, ko)
@@ -242,8 +239,6 @@ func main() {
 		// Initialize the webhook/POP3 bounce processor.
 		bounce *bounce.Manager
 
-		emailMsgr *email.Emailer
-
 		chReload = make(chan os.Signal, 1)
 	)
 
@@ -253,15 +248,8 @@ func main() {
 		bounce = initBounceManager(core.RecordBounce, queries.RecordBounce, lo, ko)
 	}
 
-	// Assign the default `email` messenger to the app.
-	for _, m := range msgrs {
-		if m.Name() == email.MessengerName {
-			emailMsgr = m.(*email.Emailer)
-		}
-	}
-
 	// Initialize the global admin/sub e-mail notifier.
-	initNotifs(fs, i18n, emailMsgr, urlCfg, ko)
+	initNotifs(fs, i18n, sending.system, urlCfg, ko)
 
 	// Initialize and cache tx templates in memory.
 	initTxTemplates(mgr, core)
@@ -290,8 +278,7 @@ func main() {
 		core:       core,
 		manager:    mgr,
 		messengers: msgrs,
-		emailMsgr:  emailMsgr,
-		smtpLimits: smtpLimits,
+		sending:    sending,
 		importer:   importer,
 		auth:       auth,
 		media:      media,
@@ -348,13 +335,8 @@ func main() {
 		// Close the campaign manager.
 		mgr.Close()
 
-		// Write the SMTP sending counts, close the messenger pool, and write the
-		// counts of what was still being sent, before the DB pool closes.
-		app.smtpLimits.Stop()
-		for _, m := range app.messengers {
-			m.Close()
-		}
-		app.smtpLimits.Flush()
+		// Close the channels, writing their sending counts, before the DB pool closes.
+		app.sending.close()
 
 		// Close the DB pool.
 		db.Close()

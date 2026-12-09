@@ -240,11 +240,24 @@ func validateSettings(s models.Settings) error {
 		seen[value] = true
 	}
 
+	// fromAddresses validates a channel's From addresses and domains.
+	fromAddresses := func(values []string, p string) {
+		check(len(values) <= 100, p+"from_addresses", "must have at most 100 entries")
+		for j, value := range values {
+			if strings.Contains(value, "@") {
+				a, e := mail.ParseAddress(value)
+				check(e == nil && a.Address == value, fmt.Sprintf("%sfrom_addresses[%d]", p, j), "must be a bare email address without a display name")
+			} else {
+				check(settingsDomain(value), fmt.Sprintf("%sfrom_addresses[%d]", p, j), "must be a valid email address or domain")
+			}
+		}
+	}
+
 	// SMTP.
 	for i, v := range s.SMTP {
 		p := fmt.Sprintf("smtp[%d].", i)
 		uuid(v.UUID, p+"uuid")
-		text(v.Name, p+"name", v.ExcludeFromDefault)
+		text(v.Name, p+"name", true)
 		text(v.Username, p+"username", v.Enabled && v.AuthProtocol != "" && v.AuthProtocol != "none")
 		text(v.Password, p+"password", false)
 
@@ -281,12 +294,8 @@ func validateSettings(s models.Settings) error {
 			}
 		}
 
-		for j, value := range v.UseFor {
-			enum(value, fmt.Sprintf("%suse_for[%d]", p, j), sendlimit.UseCampaigns, sendlimit.UseSystem)
-		}
 		check(v.Priority >= 0 && v.Priority <= 1000, p+"priority", "must be between 0 and 1000")
 		check(len(v.Limits) <= 10, p+"limits", "must have at most 10 limits")
-		both := len(v.UseFor) == 0 || (slices.Contains(v.UseFor, sendlimit.UseCampaigns) && slices.Contains(v.UseFor, sendlimit.UseSystem))
 		for j, l := range v.Limits {
 			f := fmt.Sprintf("%slimits[%d]", p, j)
 			if e := sendlimit.ValidateLimit(sendlimit.Limit(l)); e != nil {
@@ -295,20 +304,13 @@ func validateSettings(s models.Settings) error {
 			}
 
 			// Campaigns must be left some of every limit the reserve applies to.
-			if d, _ := sendlimit.ParseDuration(l.Duration); both && d >= time.Minute {
+			if d, _ := sendlimit.ParseDuration(l.Duration); d >= time.Minute {
 				check(v.Reserve < l.Count, p+"reserve", "must be less than the count of every limit of a minute or longer")
 			}
 		}
 		check(v.Reserve >= 0 && v.Reserve <= 1_000_000_000, p+"reserve", "must be between 0 and 1000000000")
 
-		for j, value := range v.FromAddresses {
-			if strings.Contains(value, "@") {
-				a, e := mail.ParseAddress(value)
-				check(e == nil && a.Address == value, fmt.Sprintf("%sfrom_addresses[%d]", p, j), "must be a bare email address without a display name")
-			} else {
-				check(settingsDomain(value), fmt.Sprintf("%sfrom_addresses[%d]", p, j), "must be a valid email address or domain")
-			}
-		}
+		fromAddresses(v.FromAddresses, p)
 	}
 
 	// HTTP messengers.
@@ -330,6 +332,35 @@ func validateSettings(s models.Settings) error {
 		if v.Enabled || v.Timeout != "" {
 			duration(v.Timeout, p+"timeout", 0, math.MaxInt64)
 		}
+		fromAddresses(v.FromAddresses, p)
+	}
+
+	// Sending groups, and what system e-mails and transactional messages go
+	// through and new campaigns start with: a group or a channel.
+	targets := map[string]bool{}
+	for _, v := range s.SMTP {
+		targets[v.UUID] = true
+	}
+	for _, v := range s.Messengers {
+		targets[v.UUID] = true
+	}
+	for i, v := range s.SendingGroups {
+		p := fmt.Sprintf("sending.groups[%d].", i)
+		text(v.Name, p+"name", true)
+		check(len(v.Members) <= 1000, p+"members", "must have at most 1000 channels")
+		for j, m := range v.Members {
+			check(targets[m], fmt.Sprintf("%smembers[%d]", p, j), "must be an SMTP server or messenger")
+		}
+	}
+	for _, v := range s.SendingGroups {
+		targets[v.UUID] = true
+	}
+	for key, v := range map[string]string{
+		"sending.system":        s.SendingSystem,
+		"sending.transactional": s.SendingTransactional,
+		"sending.campaigns":     s.SendingCampaigns,
+	} {
+		check(v != "" && targets[v], key, "must be a sending group, SMTP server or messenger")
 	}
 
 	// Bounces.
@@ -553,7 +584,7 @@ func settingsWithKey(cur models.Settings, key string, value json.RawMessage) (mo
 		switch key {
 		// Array values.
 		case "app.from_email", "app.notify_emails", "privacy.exportable", "privacy.domain_blocklist",
-			"privacy.domain_allowlist", "security.trusted_urls", "upload.extensions", "smtp", "messengers", "bounce.mailboxes":
+			"privacy.domain_allowlist", "security.trusted_urls", "upload.extensions", "smtp", "messengers", "bounce.mailboxes", "sending.groups":
 			value = json.RawMessage("[]")
 		default:
 			return models.Settings{}, fmt.Errorf("%s: must not be null", key)
