@@ -278,7 +278,7 @@ func (a *App) ChannelBounceWebhook(c *echo.Context) error {
 		return err
 	}
 
-	bounces, resp, err := h.Process(c, rawReq)
+	bounces, unsubs, resp, err := h.Process(c, rawReq)
 	if err != nil {
 		a.log.Printf("error processing %s bounce notification for %s: %v", h.Provider, h.Channel, err)
 		if echo.StatusCode(err) != 0 {
@@ -288,6 +288,21 @@ func (a *App) ChannelBounceWebhook(c *echo.Context) error {
 	}
 	if resp != nil {
 		return c.JSONBlob(http.StatusOK, resp)
+	}
+
+	// Those who unsubscribed at the provider, with the List-Unsubscribe header
+	// that some providers put in place of listmonk's, are unsubscribed from all
+	// their lists: they asked the sender for no more mail, not for one list.
+	// First, as it may fail and have the provider send the notification again:
+	// its bounces would be recorded twice.
+	if len(unsubs) > 0 {
+		n, err := a.core.UnsubscribeByEmails(unsubs)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			a.log.Printf("unsubscribed %d subscriber(s) who unsubscribed at %s (%s)", n, h.Provider, h.Channel)
+		}
 	}
 
 	for _, b := range bounces {
