@@ -29,12 +29,14 @@ func TestMailtrap(t *testing.T) {
 	spam := `{"event":"spam","timestamp":1728669700,"email":"b@example.com"}`
 	reject := `{"event":"reject","timestamp":1728669700,"email":"c@example.com","reason":"Recipient in suppression list. Reason: unsubscription"}`
 	delivery := `{"event":"delivery","timestamp":1728669700,"email":"d@example.com"}`
-	unsub := `{"event":"unsubscribe","timestamp":1728669700,"sending_stream":"bulk","message_id":"1df37d17-0286-4d8b-8edf-bc4ec5be86e6","email":" E@Example.com ","event_id":"0d3b8a64-3c4b-4a8e-9e43-7d1c0a5b2f11","sending_domain_name":"example.com","ip":"127.0.0.1","user_agent":"Mozilla/5.0"}`
+	unsub := `{"event":"unsubscribe","timestamp":1728669700,"sending_stream":"bulk","message_id":"1df37d17-0286-4d8b-8edf-bc4ec5be86e6","email":" E@Example.com ","event_id":"0d3b8a64-3c4b-4a8e-9e43-7d1c0a5b2f11","sending_domain_name":"example.com","ip":"127.0.0.1","user_agent":"Mozilla/5.0",` +
+		`"custom_variables":{"campaign":"6d4da0cc-5712-4de1-9d48-5388606e5705"}}`
 
 	// JSON: one envelope with the events.
 	body := `{"events":[` + hard + `,` + soft + `,` + spam + `,` + reject + `,` + delivery + `,` + unsub + `]}`
 	bs, us, err := m.ProcessBounce(mailtrapSign(mailtrapTestSecret, body), []byte(body))
-	if err != nil || len(bs) != 3 || len(us) != 1 || us[0] != "e@example.com" {
+	if err != nil || len(bs) != 3 || len(us) != 1 || us[0].Email != "e@example.com" ||
+		us[0].CampaignUUID != "6d4da0cc-5712-4de1-9d48-5388606e5705" {
 		t.Fatalf("JSON: %v %+v %v", err, bs, us)
 	}
 	if bs[0].Email != "jo@example.com" || bs[0].Type != models.BounceTypeHard || bs[0].Source != "mailtrap" ||

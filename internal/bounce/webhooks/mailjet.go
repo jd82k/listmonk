@@ -19,6 +19,9 @@ type mailjetEvent struct {
 	Time       int64  `json:"time"`
 	Email      string `json:"email"`
 	HardBounce bool   `json:"hard_bounce"`
+
+	// Payload is the message's X-MJ-EventPayload header: its models.MessageRef.
+	Payload string `json:"Payload"`
 }
 
 // Mailjet handles bounce, complaint and unsubscribe webhook notifications from
@@ -39,13 +42,13 @@ func NewMailjet(username, password string) *Mailjet {
 }
 
 // ProcessBounce checks a Mailjet notification's credentials and returns its
-// bounces, and the e-mails of those who unsubscribed. The body is one event, or
-// an array of them when Mailjet groups events.
+// bounces, and those who unsubscribed. The body is one event, or an array of
+// them when Mailjet groups events.
 //
 // Mailjet puts its own List-Unsubscribe header in every message, in place of
 // listmonk's, and cannot be told not to: a recipient who unsubscribes with their
 // mail program's button unsubscribes at Mailjet, which sends an unsub event.
-func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, []string, error) {
+func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, []models.ProviderUnsubscribe, error) {
 	if err := m.authHandler(c); err != nil {
 		return nil, nil, err
 	}
@@ -61,7 +64,7 @@ func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, 
 
 	var (
 		out    []models.Bounce
-		unsubs []string
+		unsubs []models.ProviderUnsubscribe
 	)
 	for _, raw := range raws {
 		var e mailjetEvent
@@ -87,7 +90,9 @@ func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, 
 		case "spam":
 			typ = models.BounceTypeComplaint
 		case "unsub":
-			unsubs = append(unsubs, email)
+			u := models.ProviderUnsubscribe{Email: email}
+			_ = json.Unmarshal([]byte(e.Payload), &u.MessageRef)
+			unsubs = append(unsubs, u)
 			continue
 		default:
 			// Ignore other events (sent, open, click, blocked). A

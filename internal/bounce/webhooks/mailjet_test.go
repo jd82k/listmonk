@@ -10,7 +10,7 @@ import (
 )
 
 // mailjetPost processes body as a Mailjet notification sent with the basic auth credentials user, pass.
-func mailjetPost(m *Mailjet, user, pass, body string) ([]models.Bounce, []string, error) {
+func mailjetPost(m *Mailjet, user, pass, body string) ([]models.Bounce, []models.ProviderUnsubscribe, error) {
 	req := httptest.NewRequest("POST", "/webhooks/channel/x", bytes.NewBufferString(body))
 	if user != "" {
 		req.SetBasicAuth(user, pass)
@@ -56,8 +56,22 @@ func TestMailjet(t *testing.T) {
 	// Unsubscribed with Mailjet's List-Unsubscribe header: not a bounce, an
 	// unsubscribe, also in a group.
 	unsub := `{"event":"unsub","time":1433334653,"email":" Jo@Example.com ","mj_list_id":0,"ip":"127.0.0.1","agent":"Mozilla/5.0"}`
-	if bs, us, err := mailjetPost(m, "mj", "secret", unsub); err != nil || len(bs) != 0 || len(us) != 1 || us[0] != "jo@example.com" {
+	if bs, us, err := mailjetPost(m, "mj", "secret", unsub); err != nil || len(bs) != 0 || len(us) != 1 || us[0].Email != "jo@example.com" ||
+		us[0].CampaignUUID != "" {
 		t.Fatalf("unsub: %v %+v %v", err, bs, us)
+	}
+
+	// With the campaign message that listmonk put in X-MJ-EventPayload.
+	ref := `{\"campaign\":\"6d4da0cc-5712-4de1-9d48-5388606e5705\"}`
+	withRef := `{"event":"unsub","time":1433334653,"email":"jo@example.com","Payload":"` + ref + `","mj_list_id":0}`
+	if _, us, err := mailjetPost(m, "mj", "secret", withRef); err != nil || len(us) != 1 ||
+		us[0].CampaignUUID != "6d4da0cc-5712-4de1-9d48-5388606e5705" {
+		t.Fatalf("unsub with payload: %v %+v", err, us)
+	}
+	// Any other payload is no reference.
+	if _, us, err := mailjetPost(m, "mj", "secret", `{"event":"unsub","email":"jo@example.com","Payload":"abc"}`); err != nil ||
+		len(us) != 1 || us[0].CampaignUUID != "" {
+		t.Fatalf("unsub with another payload: %v %+v", err, us)
 	}
 	if bs, us, err := mailjetPost(m, "mj", "secret", `[`+spam+`,`+unsub+`,{"event":"unsub"}]`); err != nil || len(bs) != 1 || len(us) != 1 {
 		t.Fatalf("grouped unsub: %v %+v %v", err, bs, us)

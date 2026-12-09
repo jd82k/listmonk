@@ -549,6 +549,23 @@ func (c *Core) UnsubscribeByCampaign(subUUID, campUUID string, blocklist, unsubA
 	return nil
 }
 
+// UnsubscribeByCampaignEmail unsubscribes the subscriber with the given e-mail
+// from the lists of the given campaign. It returns whether the campaign exists,
+// and how many of the subscriber's subscriptions were unsubscribed.
+func (c *Core) UnsubscribeByCampaignEmail(campUUID, email string) (bool, int, error) {
+	var out struct {
+		Found bool `db:"found"`
+		N     int  `db:"n"`
+	}
+	if err := c.q.UnsubscribeByCampaignEmail.Get(&out, campUUID, email); err != nil {
+		c.log.Printf("error unsubscribing: %v", err)
+		return false, 0, echo.NewHTTPError(http.StatusInternalServerError,
+			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))
+	}
+
+	return out.Found, out.N, nil
+}
+
 // UnsubscribeByEmails unsubscribes the subscribers with the given e-mails from
 // all their lists, and returns how many of them were still subscribed to one.
 func (c *Core) UnsubscribeByEmails(emails []string) (int, error) {

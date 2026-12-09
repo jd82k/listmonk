@@ -103,6 +103,9 @@ func initSending(ko *koanf.Koanf) *sending {
 		if item.Bool("bounces.enabled") && item.Bool("bounces.mailbox.enabled") {
 			srv.ReturnPath = item.String("bounces.mailbox.return_path")
 		}
+		if item.Bool("bounces.enabled") {
+			srv.Provider = item.String("bounces.webhook.provider")
+		}
 		em, err := email.New(srv)
 		if err != nil {
 			lo.Fatalf("error initializing SMTP server %s: %v", srv.Name, err)
