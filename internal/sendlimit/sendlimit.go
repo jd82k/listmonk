@@ -499,7 +499,9 @@ func (r *Registry) Run() {
 // Stop ends Run, waiting for it, and writes the counts not written yet.
 func (r *Registry) Stop() {
 	r.stopOnce.Do(func() { close(r.stop) })
-	if r.running.Load() {
+	if r.running.CompareAndSwap(false, true) {
+		close(r.done) // Run never started; now it never will
+	} else {
 		<-r.done
 	}
 	r.Flush()

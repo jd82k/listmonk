@@ -25,8 +25,10 @@ const (
 	hdrCc         = "Cc"
 	hdrMessageID  = "Message-Id"
 
-	// maxPushWait is the longest a message waits in Push for a server's short
-	// limit (eg: 10 a second) to let it through.
+	// maxPushWait is the longest a message without a held slot waits in Push
+	// for a server's short limit (eg: 10 a second) to let it through, and how
+	// long campaign messages give way to waiting system messages. A held one
+	// waits until its server's short limits let it through (under a minute).
 	maxPushWait = 5 * time.Second
 )
 
@@ -306,6 +308,13 @@ func (e *Emailer) Push(m models.Message) error {
 	}
 	waited = 0
 
+	if kind == sendlimit.System {
+		defer func() {
+			if waiting {
+				e.limits.WaitingSystem(g.ids, -1)
+			}
+		}()
+	}
 	for {
 		if hold == nil {
 			// A campaign message gives way to waiting system messages, but not on its
@@ -319,11 +328,6 @@ func (e *Emailer) Push(m models.Message) error {
 					if kind == sendlimit.System && !waiting {
 						waiting = true
 						e.limits.WaitingSystem(g.ids, 1)
-						defer func() {
-							if waiting {
-								e.limits.WaitingSystem(g.ids, -1)
-							}
-						}()
 					}
 					time.Sleep(wait)
 					waited += wait
