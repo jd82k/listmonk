@@ -2270,6 +2270,8 @@ components:
           type: string
         tls_skip_verify:
           type: boolean
+        bounces:
+          $ref: "#/components/schemas/ChannelBounces"
 
     SMTPTest:
       type: object
@@ -2311,31 +2313,69 @@ components:
         email:
           type: string
 
-    MailBoxBounces:
+    ChannelBounces:
       type: object
+      description: The bounce settings of an SMTP server or messenger. Its provider posts notifications to /webhooks/channel/{uuid}. Secrets are masked when read and kept when saved empty.
       properties:
-        uuid:
-          type: string
         enabled:
           type: boolean
-        type:
-          type: string
-        host:
-          type: string
-        port:
-          type: integer
-        auth_protocol:
-          type: string
-        return_path:
-          type: string
-        username:
-          type: string
-        tls_enabled:
-          type: boolean
-        tls_skip_verify:
-          type: boolean
-        scan_interval:
-          type: string
+        webhook:
+          type: object
+          properties:
+            provider:
+              type: string
+              enum: ["", resend, sendgrid, postmark, forwardemail, lettermint, mailgun, ses, azure]
+            key:
+              type: string
+              description: Signing key (Resend, SendGrid, Forward Email, Lettermint, Mailgun).
+            username:
+              type: string
+              description: Postmark basic auth username.
+            password:
+              type: string
+              description: Postmark basic auth password.
+            shared_secret:
+              type: string
+              description: Azure shared secret.
+            shared_secret_header:
+              type: string
+              description: Azure shared secret header name.
+            topic_arns:
+              type: array
+              description: Allowed SNS topic ARNs (SES).
+              items:
+                type: string
+        mailbox:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            type:
+              type: string
+              enum: [pop, imap]
+            host:
+              type: string
+            port:
+              type: integer
+            auth_protocol:
+              type: string
+              enum: [none, userpass]
+            username:
+              type: string
+            password:
+              type: string
+            folder:
+              type: string
+              description: IMAP folder to scan. INBOX if empty.
+            tls_enabled:
+              type: boolean
+            tls_skip_verify:
+              type: boolean
+            scan_interval:
+              type: string
+            return_path:
+              type: string
+              description: SMTP servers only. The envelope sender of messages without a Return-Path header.
 
     Settings:
       type: object
@@ -2454,58 +2494,6 @@ components:
           type: integer
         bounce.action:
           type: string
-        bounce.ses:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            topic_arns:
-              type: array
-              items:
-                type: string
-        bounce.azure:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            shared_secret:
-              type: string
-            shared_secret_header:
-              type: string
-        bounce.sendgrid:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            key:
-              type: string
-        bounce.forwardemail:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            key:
-              type: string
-        bounce.postmark:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            username:
-              type: string
-            password:
-              type: string
-        bounce.lettermint:
-          type: object
-          properties:
-            enabled:
-              type: boolean
-            key:
-              type: string
-        bounce.mailboxes:
-          type: array
-          items:
-            $ref: "#/components/schemas/MailBoxBounces"
         appearance.admin.custom_css:
           type: string
         appearance.admin.custom_js:
@@ -2698,6 +2686,9 @@ components:
                 type: string
               source:
                 type: string
+              channel:
+                type: string
+                description: The SMTP server or messenger the bounce came back for, or API for bounces posted to /webhooks/bounce.
               meta:
                 type: object
               created_at:

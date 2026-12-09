@@ -99,6 +99,10 @@ func initSending(ko *koanf.Koanf) *sending {
 		if srv.Name == "" {
 			srv.Name = "smtp-" + strconv.Itoa(i+1)
 		}
+		// Bounces come back to the server's bounce mailbox.
+		if item.Bool("bounces.enabled") && item.Bool("bounces.mailbox.enabled") {
+			srv.ReturnPath = item.String("bounces.mailbox.return_path")
+		}
 		em, err := email.New(srv)
 		if err != nil {
 			lo.Fatalf("error initializing SMTP server %s: %v", srv.Name, err)

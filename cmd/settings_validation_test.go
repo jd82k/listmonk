@@ -190,13 +190,46 @@ func TestSettingsValidation(t *testing.T) {
 	}, "")
 	f(func(s *models.Settings) { v := s.BounceActions["hard"]; v.Count = 0; s.BounceActions["hard"] = v }, "bounce.actions.hard.count")
 	f(func(s *models.Settings) { delete(s.BounceActions, "soft") }, "bounce.actions.soft")
+	// A channel's bounce settings in use need what their provider and mailbox need.
+	f(func(s *models.Settings) { s.SMTP[0].Bounces.Webhook.Provider = "sendgrid" }, "")
 	f(func(s *models.Settings) {
-		s.BounceEnabled = true
-		s.BounceEnableWebhooks = true
-		s.BounceSendgrid.Enabled = true
-	}, "bounce.sendgrid.key")
-	f(func(s *models.Settings) { s.BounceSES.TopicARNs = []string{"bad"} }, "bounce.ses.topic_arns[0]")
-	f(func(s *models.Settings) { s.BounceBoxes[0].ScanInterval = "59s" }, "bounce.mailboxes[0].scan_interval")
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook.Provider = "sendgrid"
+	}, "smtp[0].bounces.webhook.key")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "mailgun", Key: "key"}
+	}, "")
+	f(func(s *models.Settings) { s.SMTP[0].Bounces.Webhook.Provider = "nope" }, "smtp[0].bounces.webhook.provider")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "resend", Key: "whsec_short"}
+	}, "smtp[0].bounces.webhook.key")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "resend", Key: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"}
+	}, "")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook.Provider = "postmark"
+		s.SMTP[0].Bounces.Webhook.Username = "u"
+	}, "smtp[0].bounces.webhook.password")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Webhook.Provider = "ses"
+	}, "smtp[0].bounces.webhook.topic_arns")
+	f(func(s *models.Settings) { s.SMTP[0].Bounces.Webhook.TopicARNs = []string{"bad"} }, "smtp[0].bounces.webhook.topic_arns[0]")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Mailbox.Enabled = true
+	}, "smtp[0].bounces.mailbox.type")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Enabled = true
+		s.SMTP[0].Bounces.Mailbox = models.ChannelMailbox{Enabled: true, Type: "imap", Host: "imap.example.com", Port: 993,
+			AuthProtocol: "userpass", Username: "u", Folder: "INBOX", ScanInterval: "15m", ReturnPath: "bounces@example.com"}
+	}, "")
+	f(func(s *models.Settings) {
+		s.SMTP[0].Bounces.Mailbox = models.ChannelMailbox{Type: "pop", ScanInterval: "59s"}
+	}, "smtp[0].bounces.mailbox.scan_interval")
+	f(func(s *models.Settings) { s.SMTP[0].Bounces.Mailbox.ReturnPath = "not an address" }, "smtp[0].bounces.mailbox.return_path")
 	f(func(s *models.Settings) { s.MaintenanceDB.Vacuum = true; s.MaintenanceDB.VacuumInterval = "bad" }, "maintenance.db.vacuum_cron_interval")
 	f(func(s *models.Settings) { s.AdminCustomJS = "console.log('hello');\n" }, "")
 }
@@ -421,10 +454,10 @@ func TestSettingsIntegrations(t *testing.T) {
 	f("security.oidc", `{"enabled":true,"provider_url":"https://example.com","redirect_url":"https://listmonk.example.com/auth/oidc","client_id":"client","client_secret":"secret"}`, "")
 	f("security.oidc", `{"enabled":false,"provider_url":"not-a-url"}`, "security.oidc.provider_url")
 	f("security.oidc", `{"roles":[{"claim":" ","match":"staff"}]}`, "security.oidc.roles[0].claim")
-	f("bounce.sendgrid", `{"key":"bm90LWEta2V5"}`, "bounce.sendgrid.key")
-	f("bounce.azure", `{"enabled":true,"shared_secret":"secret"}`, "")
-	f("bounce.azure", `{"shared_secret_header":"X Bad Header"}`, "bounce.azure.shared_secret_header")
-	f("bounce.ses", `{"topic_arns":["arn:aws:sns:ap-south-1:123456789012:bounces"]}`, "")
+	f("messengers", `[{"name":"sms", "bounces":{"webhook":{"provider":"sendgrid","key":"bm90LWEta2V5"}}}]`, "messengers[0].bounces.webhook.key")
+	f("messengers", `[{"name":"sms", "bounces":{"enabled":true,"webhook":{"provider":"azure","shared_secret":"secret"}}}]`, "")
+	f("messengers", `[{"name":"sms", "bounces":{"webhook":{"shared_secret_header":"X Bad Header"}}}]`, "messengers[0].bounces.webhook.shared_secret_header")
+	f("messengers", `[{"name":"sms", "bounces":{"enabled":true,"webhook":{"provider":"ses","topic_arns":["arn:aws:sns:ap-south-1:123456789012:bounces"]}}}]`, "")
 	f("smtp", `[{"name":"x","enabled":false,"from_addresses":["Display <user@example.com>"]}]`, "smtp[0].from_addresses[0]")
 }
 
@@ -498,17 +531,6 @@ func TestSettingsCompatibility(t *testing.T) {
 			}
 		}
 	}
-	s := defaultSettings(t)
-	s.BounceEnabled = true
-	s.BounceEnableWebhooks = true
-	s.BounceSES.Enabled = true
-	if err := validateSettings(s); err != nil {
-		t.Fatal(err)
-	}
-	s.BounceSES.TopicARNs = []string{"invalid"}
-	if err := validateSettings(s); err == nil {
-		t.Fatal("accepted invalid SNS topic")
-	}
 	for _, value := range []string{
 		`[{"name":"sms","enabled":true,"root_url":"http://localhost/send","timeout":"0","max_conns":0}]`,
 		`[{"name":"sms","enabled":true,"root_url":"http://localhost/send","timeout":"-1s","max_conns":0}]`,
@@ -521,5 +543,29 @@ func TestSettingsCompatibility(t *testing.T) {
 		if err := validateSettings(s); (err != nil) != strings.Contains(value, "-1") {
 			t.Errorf("%s: %v", value, err)
 		}
+	}
+}
+
+func TestPrepareBouncesSecrets(t *testing.T) {
+	cur := models.ChannelBounces{
+		Webhook: models.ChannelWebhook{Provider: "resend", Key: "saved-key"},
+		Mailbox: models.ChannelMailbox{Password: "saved-pass"},
+	}
+
+	// Unchanged secrets come back empty from the frontend and are kept.
+	set := models.ChannelBounces{Webhook: models.ChannelWebhook{Provider: "resend"}}
+	prepareBounces(&set, &cur)
+	if set.Webhook.Key != "saved-key" || set.Mailbox.Password != "saved-pass" {
+		t.Fatalf("secrets not kept: %+v", set)
+	}
+
+	// Another provider's secret is not kept: it would not be this provider's.
+	set = models.ChannelBounces{Webhook: models.ChannelWebhook{Provider: "mailgun"}}
+	prepareBounces(&set, &cur)
+	if set.Webhook.Key != "" {
+		t.Fatalf("kept the old provider's key: %q", set.Webhook.Key)
+	}
+	if set.Mailbox.Password != "saved-pass" {
+		t.Fatal("mailbox password not kept")
 	}
 }

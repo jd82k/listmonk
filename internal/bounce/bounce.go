@@ -1,13 +1,15 @@
 package bounce
 
 import (
-	"errors"
+	"fmt"
 	"log"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/listmonk/internal/bounce/mailbox"
-	"github.com/knadh/listmonk/internal/bounce/webhooks"
 	"github.com/knadh/listmonk/models"
 )
 
@@ -17,58 +19,48 @@ type Mailbox interface {
 	Scan(limit int, ch chan models.Bounce) error
 }
 
+// Channel is an SMTP server or messenger whose bounces come back through its
+// own webhook URL and/or mailbox.
+type Channel struct {
+	UUID string
+	Name string
+
+	// Webhook is nil if the channel's webhook URL takes no notifications.
+	Webhook *models.ChannelWebhook
+
+	// Mailbox is nil if no mailbox is scanned for the channel's bounces.
+	Mailbox *models.ChannelMailbox
+}
+
 // Opt represents bounce processing options.
 type Opt struct {
-	MailboxEnabled  bool        `json:"mailbox_enabled"`
-	MailboxType     string      `json:"mailbox_type"`
-	Mailbox         mailbox.Opt `json:"mailbox"`
-	WebhooksEnabled bool        `json:"webhooks_enabled"`
-	SES             struct {
-		Enabled   bool
-		TopicARNs []string
-	}
-	AzureEnabled            bool   `json:"azure_enabled"`
-	AzureSharedSecret       string `json:"azure_shared_secret"`
-	AzureSharedSecretHeader string `json:"azure_shared_secret_header"`
-	Sendgrid                struct {
-		Enabled bool
-		Key     string
-	}
-	Postmark struct {
-		Enabled  bool
-		Username string
-		Password string
-	}
-	ForwardEmail struct {
-		Enabled bool
-		Key     string
-	}
-	Lettermint struct {
-		Enabled bool
-		Key     string
-	}
-	Resend struct {
-		Enabled bool
-		Key     string
-	}
+	// WebhooksEnabled turns the channels' webhook URLs on.
+	WebhooksEnabled bool
+
+	Channels []Channel
 
 	RecordBounceCB func(models.Bounce) error
 }
 
+// scanner scans a mailbox at an interval for the channels whose bounces come
+// back to it.
+type scanner struct {
+	key      string
+	settings models.ChannelMailbox
+	channel  string
+	host     string
+	box      Mailbox
+	interval time.Duration
+}
+
 // Manager handles e-mail bounces.
 type Manager struct {
-	queue        chan models.Bounce
-	mailbox      Mailbox
-	SES          *webhooks.SES
-	Azure        *webhooks.Azure
-	Sendgrid     *webhooks.Sendgrid
-	Postmark     *webhooks.Postmark
-	Forwardemail *webhooks.Forwardemail
-	Lettermint   *webhooks.Lettermint
-	Resend       *webhooks.Resend
-	queries      *Queries
-	opt          Opt
-	log          *log.Logger
+	queue    chan models.Bounce
+	hooks    map[string]*Hook // by channel UUID
+	scanners []scanner
+	queries  *Queries
+	opt      Opt
+	log      *log.Logger
 }
 
 // Queries contains the queries.
@@ -77,73 +69,95 @@ type Queries struct {
 	RecordQuery *sqlx.Stmt
 }
 
-// New returns a new instance of the bounce manager.
-func New(opt Opt, q *Queries, lo *log.Logger) (*Manager, error) {
+// New returns a new instance of the bounce manager. A channel whose webhook or
+// mailbox cannot be set up is logged and goes without it.
+func New(opt Opt, q *Queries, lo *log.Logger) *Manager {
 	m := &Manager{
 		opt:     opt,
 		queries: q,
 		queue:   make(chan models.Bounce, 1000),
+		hooks:   make(map[string]*Hook),
 		log:     lo,
 	}
 
-	// Is there a mailbox?
-	if opt.MailboxEnabled {
-		switch opt.MailboxType {
-		case "pop":
-			m.mailbox = mailbox.NewPOP(opt.Mailbox, lo)
-		default:
-			return nil, errors.New("unknown bounce mailbox type")
-		}
-	}
-
-	if opt.WebhooksEnabled {
-		if opt.SES.Enabled {
-			m.SES = webhooks.NewSES(opt.SES.TopicARNs)
-		}
-		if opt.AzureEnabled {
-			m.Azure = webhooks.NewAzure(opt.AzureSharedSecret, opt.AzureSharedSecretHeader)
-		}
-
-		if opt.Sendgrid.Enabled {
-			sg, err := webhooks.NewSendgrid(opt.Sendgrid.Key)
+	for _, ch := range opt.Channels {
+		if ch.Webhook != nil && opt.WebhooksEnabled {
+			h, err := NewHook(ch.Name, *ch.Webhook)
 			if err != nil {
-				lo.Printf("error initializing sendgrid webhooks: %v", err)
+				lo.Printf("error setting up the bounce webhook of %s: %v", ch.Name, err)
 			} else {
-				m.Sendgrid = sg
+				m.hooks[ch.UUID] = h
 			}
 		}
 
-		if opt.Postmark.Enabled {
-			m.Postmark = webhooks.NewPostmark(opt.Postmark.Username, opt.Postmark.Password)
-		}
-
-		if opt.ForwardEmail.Enabled {
-			fe := webhooks.NewForwardemail([]byte(opt.ForwardEmail.Key))
-			m.Forwardemail = fe
-		}
-
-		if opt.Lettermint.Enabled {
-			m.Lettermint = webhooks.NewLettermint([]byte(opt.Lettermint.Key))
-		}
-
-		if opt.Resend.Enabled {
-			rs, err := webhooks.NewResend(opt.Resend.Key)
+		if ch.Mailbox != nil {
+			s, err := newScanner(ch.Name, *ch.Mailbox, lo)
 			if err != nil {
-				lo.Printf("error initializing resend webhooks: %v", err)
+				lo.Printf("error setting up the bounce mailbox of %s: %v", ch.Name, err)
+				continue
+			}
+
+			// A mailbox that several channels share is scanned once, and its
+			// bounces are recorded as all of theirs.
+			i := slices.IndexFunc(m.scanners, func(o scanner) bool { return o.key == s.key })
+			if i >= 0 {
+				if s.settings != m.scanners[i].settings {
+					lo.Printf("bounce mailbox %s of %s is shared with %s, whose mailbox settings are used", s.host, ch.Name, m.scanners[i].channel)
+				}
+				m.scanners[i].channel += ", " + ch.Name
 			} else {
-				m.Resend = rs
+				m.scanners = append(m.scanners, s)
 			}
 		}
 	}
 
-	return m, nil
+	return m
+}
+
+func newScanner(channel string, b models.ChannelMailbox, lo *log.Logger) (scanner, error) {
+	interval, err := time.ParseDuration(b.ScanInterval)
+	if err != nil || interval < time.Minute {
+		return scanner{}, fmt.Errorf("invalid scan interval %q", b.ScanInterval)
+	}
+	opt := mailbox.Opt{
+		Host:          b.Host,
+		Port:          b.Port,
+		AuthProtocol:  b.AuthProtocol,
+		Username:      b.Username,
+		Password:      b.Password,
+		Folder:        b.Folder,
+		TLSEnabled:    b.TLSEnabled,
+		TLSSkipVerify: b.TLSSkipVerify,
+		ScanInterval:  interval,
+	}
+
+	folder := b.Folder
+	if b.Type == "imap" && folder == "" {
+		folder = "INBOX"
+	}
+	key := strings.Join([]string{b.Type, strings.ToLower(b.Host), strconv.Itoa(b.Port), b.Username, folder}, "\x00")
+	s := scanner{key: key, settings: b, channel: channel, host: b.Host, interval: interval}
+	switch b.Type {
+	case "pop":
+		s.box = mailbox.NewPOP(opt, lo)
+	case "imap":
+		s.box = mailbox.NewIMAP(opt, lo)
+	default:
+		return scanner{}, fmt.Errorf("unknown bounce mailbox type %q", b.Type)
+	}
+	return s, nil
+}
+
+// Hook returns the webhook of the channel with the UUID, or nil if it has none.
+func (m *Manager) Hook(uuid string) *Hook {
+	return m.hooks[uuid]
 }
 
 // Run is a blocking function that listens for bounce events from webhooks and or mailboxes
 // and executes them on the DB.
 func (m *Manager) Run() {
-	if m.opt.MailboxEnabled {
-		go m.runMailboxScanner()
+	for _, s := range m.scanners {
+		go m.runScanner(s)
 	}
 
 	for b := range m.queue {
@@ -157,15 +171,24 @@ func (m *Manager) Run() {
 	}
 }
 
-// runMailboxScanner runs a blocking loop that scans the mailbox at given intervals.
-func (m *Manager) runMailboxScanner() {
+// runScanner runs a blocking loop that scans a channel's mailbox at its interval
+// and records the bounces found as the channel's.
+func (m *Manager) runScanner(s scanner) {
+	ch := make(chan models.Bounce, 100)
+	go func() {
+		for b := range ch {
+			b.Channel = s.channel
+			m.queue <- b
+		}
+	}()
+
 	for {
-		m.log.Printf("scanning bounce mailbox %s", m.opt.Mailbox.Host)
-		if err := m.mailbox.Scan(1000, m.queue); err != nil {
-			m.log.Printf("error scanning bounce mailbox: %v", err)
+		m.log.Printf("scanning bounce mailbox %s of %s", s.host, s.channel)
+		if err := s.box.Scan(1000, ch); err != nil {
+			m.log.Printf("error scanning bounce mailbox %s of %s: %v", s.host, s.channel, err)
 		}
 
-		time.Sleep(m.opt.Mailbox.ScanInterval)
+		time.Sleep(s.interval)
 	}
 }
 

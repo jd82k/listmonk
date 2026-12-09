@@ -180,6 +180,7 @@
 					</fieldset>
 
 					{{ template "settings-channel-sending" . }}
+					{{ template "settings-channel-bounces" . }}
 
 					<template x-if="item.email_headers.length === 0 && !item.showHeaders">
 						<p><a href="#" @click.prevent="item.showHeaders = true">{{ Icon "plus" }} {{ .L.T "settings.smtp.setCustomHeaders" }}</a></p>

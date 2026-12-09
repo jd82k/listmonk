@@ -1,0 +1,192 @@
+{{ define "settings-channel-bounces" -}}
+{{- /* The bounce settings of a channel (SMTP server or messenger) as `item`. */ -}}
+<fieldset class="card" :disabled="!item.enabled" data-keywords="bounce webhook mailbox pop imap provider ses sendgrid postmark azure resend mailgun lettermint forwardemail">
+	<legend>{{ .L.T "globals.terms.bounces" }}</legend>
+	<label data-field>
+		<input type="checkbox" role="switch" x-model="item.bounces.enabled" />
+		{{ .L.T "settings.bounces.channelEnable" }}
+		<small data-hint>{{ .L.T "settings.bounces.channelEnableHelp" }}</small>
+	</label>
+	<p class="text-light" x-show="item.bounces.enabled && !form['bounce.enabled']">{{ .L.T "settings.bounces.offNote" }}</p>
+
+	<template x-if="item.bounces.enabled">
+		<div>
+			<label data-field>
+				{{ .L.T "settings.bounces.provider" }}
+				<select x-model="item.bounces.webhook.provider" @change="clearMaskedWebhook(item)">
+					<option value="">{{ .L.T "globals.terms.none" }}</option>
+					<option value="resend">Resend</option>
+					<option value="sendgrid">SendGrid</option>
+					<option value="postmark">Postmark</option>
+					<option value="mailgun">Mailgun</option>
+					<option value="ses">Amazon SES</option>
+					<option value="azure">Azure ACS</option>
+					<option value="forwardemail">Forward Email</option>
+					<option value="lettermint">Lettermint</option>
+				</select>
+				<small data-hint>{{ .L.T "settings.bounces.providerHelp" }}</small>
+			</label>
+
+			<template x-if="item.bounces.webhook.provider">
+				<div>
+					<div data-field>
+						<label :for="'bounce-url-' + item.uuid">{{ .L.T "settings.bounces.webhookURL" }}</label>
+						<div class="hstack gap-2" style="flex-wrap: nowrap">
+							<input readonly :id="'bounce-url-' + item.uuid" :value="webhookURL(item)" style="flex: 1; min-width: 0" />
+							<button type="button" class="outline small" @click="copyToClipboard(webhookURL(item))" title="{{ .L.T "globals.messages.clickToCopy" }}" aria-label="{{ .L.T "globals.messages.clickToCopy" }}">{{ Icon "copy" }}</button>
+						</div>
+						<small data-hint>{{ .L.T "settings.bounces.webhookURLHelp" }}</small>
+						<small class="text-danger" x-show="!form['bounce.webhooks_enabled']">{{ .L.T "settings.bounces.webhooksOffNote" }}</small>
+					</div>
+
+					<template x-if="['resend', 'sendgrid', 'forwardemail', 'lettermint', 'mailgun'].includes(item.bounces.webhook.provider)">
+						<label data-field>
+							<span x-show="item.bounces.webhook.provider === 'resend'">{{ .L.T "settings.bounces.resendKey" }}</span>
+							<span x-show="item.bounces.webhook.provider === 'sendgrid'">{{ .L.T "settings.bounces.sendgridKey" }}</span>
+							<span x-show="item.bounces.webhook.provider === 'forwardemail'">{{ .L.T "settings.bounces.forwardemailKey" }}</span>
+							<span x-show="item.bounces.webhook.provider === 'lettermint'">{{ .L.T "settings.bounces.lettermintKey" }}</span>
+							<span x-show="item.bounces.webhook.provider === 'mailgun'">{{ .L.T "settings.bounces.mailgunKey" }}</span>
+							<input type="password" maxlength="2000" required x-model="item.bounces.webhook.key" />
+							<small data-hint x-show="item.bounces.webhook.provider === 'mailgun'">{{ .L.T "settings.bounces.mailgunKeyHelp" }}</small>
+							<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
+						</label>
+					</template>
+
+					<template x-if="item.bounces.webhook.provider === 'postmark'">
+						<div>
+							<label data-field>
+								{{ .L.T "settings.bounces.postmarkUsername" }}
+								<input maxlength="200" required x-model="item.bounces.webhook.username" />
+								<small data-hint>{{ .L.T "settings.bounces.postmarkUsernameHelp" }}</small>
+							</label>
+							<label data-field>
+								{{ .L.T "settings.bounces.postmarkPassword" }}
+								<input type="password" maxlength="200" required x-model="item.bounces.webhook.password" />
+								<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
+							</label>
+						</div>
+					</template>
+
+					<template x-if="item.bounces.webhook.provider === 'azure'">
+						<div>
+							<label data-field>
+								{{ .L.T "settings.bounces.azureSharedSecret" }}
+								<input type="password" maxlength="2000" required x-model="item.bounces.webhook.shared_secret" />
+								<small data-hint>{{ .L.T "settings.bounces.azureSharedSecretHelp" }}</small>
+							</label>
+							<label data-field>
+								{{ .L.T "settings.bounces.azureSharedSecretHeader" }}
+								<input maxlength="200" placeholder="X-Listmonk-Webhook-Secret" x-model="item.bounces.webhook.shared_secret_header" />
+								<small data-hint>{{ .L.T "settings.bounces.azureSharedSecretHeaderHelp" }}</small>
+							</label>
+						</div>
+					</template>
+
+					<template x-if="item.bounces.webhook.provider === 'ses'">
+						<label data-field>
+							{{ .L.T "settings.bounces.sesTopicARNs" }}
+							<textarea required placeholder="arn:aws:sns:us-east-1:123456789012:bounces" x-model="item.bounces.webhook.topic_arns"></textarea>
+							<small data-hint>{{ .L.T "globals.messages.onePerLine" }}</small>
+						</label>
+					</template>
+				</div>
+			</template>
+
+			<hr />
+
+			<label data-field>
+				<input type="checkbox" role="switch" x-model="item.bounces.mailbox.enabled" />
+				{{ .L.T "settings.bounces.enableMailbox" }}
+				<small data-hint>{{ .L.T "settings.bounces.mailboxHelp" }}</small>
+			</label>
+
+			<template x-if="item.bounces.mailbox.enabled">
+				<div>
+					<div class="row">
+						<div class="col-4">
+							<label data-field>
+								{{ .L.T "globals.fields.type" }}
+								<select x-model="item.bounces.mailbox.type" @change="item.bounces.mailbox.port = item.bounces.mailbox.type === 'imap' ? 993 : 995">
+									<option value="imap">IMAP</option>
+									<option value="pop">POP</option>
+								</select>
+							</label>
+						</div>
+						<div class="col-5">
+							<label data-field>
+								{{ .L.T "globals.fields.host" }}
+								<input maxlength="200" required placeholder="imap.example.com" x-model="item.bounces.mailbox.host" />
+							</label>
+						</div>
+						<div class="col-3">
+							<label data-field>
+								{{ .L.T "globals.fields.port" }}
+								<input type="number" min="1" max="65535" required placeholder="993" x-model.number="item.bounces.mailbox.port" />
+							</label>
+						</div>
+					</div>
+
+					<label data-field>
+						{{ .L.T "globals.fields.authProtocol" }}
+						<select x-model="item.bounces.mailbox.auth_protocol">
+							<option value="none">none</option>
+							<option value="userpass">userpass</option>
+						</select>
+					</label>
+
+					<div class="row">
+						<div class="col-6">
+							<label data-field>
+								{{ .L.T "globals.fields.username" }}
+								<input maxlength="200" :required="item.bounces.mailbox.auth_protocol !== 'none'" :disabled="item.bounces.mailbox.auth_protocol === 'none'" x-model="item.bounces.mailbox.username" />
+							</label>
+						</div>
+						<div class="col-6">
+							<label data-field>
+								{{ .L.T "globals.fields.password" }}
+								<input type="password" maxlength="200" :disabled="item.bounces.mailbox.auth_protocol === 'none'" x-model="item.bounces.mailbox.password" />
+								<small data-hint>{{ .L.T "globals.messages.passwordChange" }}</small>
+							</label>
+						</div>
+					</div>
+
+					<label data-field x-show="item.bounces.mailbox.type === 'imap'">
+						{{ .L.T "settings.bounces.folder" }}
+						<input maxlength="200" placeholder="INBOX" x-model="item.bounces.mailbox.folder" />
+						<small data-hint>{{ .L.T "settings.bounces.folderHelp" }}</small>
+					</label>
+
+					<div class="row">
+						<div class="col-6">
+							<label data-field>
+								<input type="checkbox" role="switch" x-model="item.bounces.mailbox.tls_enabled" />
+								{{ .L.T "settings.mailserver.tls" }}
+								<small data-hint>{{ .L.T "settings.mailserver.tlsHelp" }}</small>
+							</label>
+						</div>
+						<div class="col-6">
+							<label data-field>
+								<input type="checkbox" role="switch" x-model="item.bounces.mailbox.tls_skip_verify" />
+								{{ .L.T "settings.mailserver.skipTLS" }}
+								<small data-hint>{{ .L.T "settings.mailserver.skipTLSHelp" }}</small>
+							</label>
+						</div>
+					</div>
+
+					<label data-field>
+						{{ .L.T "settings.bounces.scanInterval" }}
+						<input maxlength="10" required placeholder="15m" x-model="item.bounces.mailbox.scan_interval" />
+						<small data-hint>{{ .L.T "settings.bounces.scanIntervalHelp" }}</small>
+					</label>
+
+					<label data-field x-show="!('root_url' in item)">
+						{{ .L.T "settings.bounces.returnPath" }}
+						<input type="email" maxlength="200" placeholder="bounces@example.com" x-model="item.bounces.mailbox.return_path" />
+						<small data-hint>{{ .L.T "settings.bounces.returnPathHelp" }}</small>
+					</label>
+				</div>
+			</template>
+		</div>
+	</template>
+</fieldset>
+{{- end }}

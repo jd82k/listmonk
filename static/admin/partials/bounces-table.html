@@ -34,6 +34,7 @@
 						<th>{{ if $page }}{{ $page.SortLink $base "email" (.L.T "globals.fields.email") }}{{ else }}{{ .L.T "globals.fields.email" }}{{ end }}</th>
 						<th>{{ .L.T "globals.terms.campaign" }}</th>
 						<th>{{ if $page }}{{ $page.SortLink $base "source" (.L.T "globals.fields.source") }}{{ else }}{{ .L.T "globals.fields.source" }}{{ end }}</th>
+						<th>{{ .L.T "bounces.channel" }}</th>
 						<th>{{ if $page }}{{ $page.SortLink $base "type" (.L.T "globals.fields.type") }}{{ else }}{{ .L.T "globals.fields.type" }}{{ end }}</th>
 						<th>{{ if $page }}{{ $page.SortLink $base "created_at" (.L.T "globals.fields.createdAt") }}{{ else }}{{ .L.T "globals.fields.createdAt" }}{{ end }}</th>
 						<th class="align-right"></th>
@@ -62,6 +63,7 @@
 								{{- else }}-{{ end }}
 							</td>
 							<td data-label="{{ $root.L.T "globals.fields.source" }}"><a href="{{ $base }}?source={{ .Source }}" class="unstyled text-light" title="{{ $root.L.T "globals.buttons.filter" }} {{ .Source }}">{{ .Source }}</a></td>
+							<td data-label="{{ $root.L.T "bounces.channel" }}" class="text-light">{{ .Channel }}</td>
 							<td data-label="{{ $root.L.T "globals.fields.type" }}"><a href="{{ $base }}?type={{ .Type }}" class="unstyled" title="{{ $root.L.T "globals.buttons.filter" }} {{ $root.L.T (printf "bounces.%s" .Type) }}">{{ Badge ($root.L.T (printf "bounces.%s" .Type)) (printf "enum bounce-%s" .Type) }}</a></td>
 							<td class="date-stack" data-label="{{ $root.L.T "globals.fields.createdAt" }}">{{ NiceDate .CreatedAt }}</td>
 							<td class="actions align-right">

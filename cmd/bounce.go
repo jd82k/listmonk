@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/knadh/listmonk/internal/auth"
+	"github.com/knadh/listmonk/internal/bounce"
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v5"
 )
@@ -215,7 +216,7 @@ func (a *App) BlocklistBouncedSubscribers(c *echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{true})
 }
 
-// BounceWebhook handles incoming bounce webhook notifications from various providers.
+// BounceWebhook records a bounce posted to the authenticated bounce API.
 func (a *App) BounceWebhook(c *echo.Context) error {
 	// If bounce processing is disabled, a.bounce will be nil.
 	// Return early to prevent nil pointer dereference.
@@ -224,173 +225,71 @@ func (a *App) BounceWebhook(c *echo.Context) error {
 			a.i18n.Ts("globals.messages.internalError"))
 	}
 
-	// Read the request body instead of using c.Bind() to read to save the entire raw request as meta.
-	rawReq, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20))
+	rawReq, err := readBounceBody(c)
 	if err != nil {
-		if _, ok := err.(*http.MaxBytesError); ok {
-			return echo.NewHTTPError(http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge))
-		}
-
-		a.log.Printf("error reading ses notification body: %v", err)
-		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.internalError"))
+		return err
 	}
 
-	var (
-		service = c.Param("service")
+	var b models.Bounce
+	if err := json.Unmarshal(rawReq, &b); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidData")+":"+err.Error())
+	}
 
-		bounces []models.Bounce
-	)
-	switch true {
-	// Native internal webhook.
-	case service == "":
-		var b models.Bounce
-		if err := json.Unmarshal(rawReq, &b); err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidData")+":"+err.Error())
-		}
+	if bv, err := a.validateBounceFields(b); err != nil {
+		return err
+	} else {
+		b = bv
+	}
 
-		if bv, err := a.validateBounceFields(b); err != nil {
+	if len(b.Meta) == 0 {
+		b.Meta = json.RawMessage("{}")
+	}
+
+	if b.CreatedAt.Year() == 0 {
+		b.CreatedAt = time.Now()
+	}
+
+	// Bounces posted to the API are not tied to a channel.
+	b.Channel = bounceChannelAPI
+
+	if err := a.bounce.Record(b); err != nil {
+		a.log.Printf("error recording bounce: %v", err)
+	}
+
+	return c.JSON(http.StatusOK, okResp{true})
+}
+
+// bounceChannelAPI is the channel recorded for bounces posted to the bounce API.
+const bounceChannelAPI = "API"
+
+// ChannelBounceWebhook takes a bounce notification from the provider of an SMTP
+// server or messenger, at the channel's own URL.
+func (a *App) ChannelBounceWebhook(c *echo.Context) error {
+	var h *bounce.Hook
+	if a.bounce != nil {
+		h = a.bounce.Hook(c.Param("uuid"))
+	}
+	if h == nil {
+		return echo.NewHTTPError(http.StatusNotFound, a.i18n.Ts("globals.messages.notFound", "name", "webhook"))
+	}
+
+	rawReq, err := readBounceBody(c)
+	if err != nil {
+		return err
+	}
+
+	bounces, resp, err := h.Process(c, rawReq)
+	if err != nil {
+		a.log.Printf("error processing %s bounce notification for %s: %v", h.Provider, h.Channel, err)
+		if echo.StatusCode(err) != 0 {
 			return err
-		} else {
-			b = bv
 		}
-
-		if len(b.Meta) == 0 {
-			b.Meta = json.RawMessage("{}")
-		}
-
-		if b.CreatedAt.Year() == 0 {
-			b.CreatedAt = time.Now()
-		}
-
-		bounces = append(bounces, b)
-
-	// Amazon SES.
-	case service == "ses" && a.bounce.SES != nil:
-		switch c.Request().Header.Get("X-Amz-Sns-Message-Type") {
-		// SNS webhook registration confirmation. Only after these are processed will the endpoint
-		// start getting bounce notifications.
-		case "SubscriptionConfirmation", "UnsubscribeConfirmation":
-			if err := a.bounce.SES.ProcessSubscription(rawReq); err != nil {
-				a.log.Printf("error processing SNS (SES) subscription: %v", err)
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-			}
-
-		// Bounce notification.
-		case "Notification":
-			b, err := a.bounce.SES.ProcessBounce(rawReq)
-			if err != nil {
-				a.log.Printf("error processing SES notification: %v", err)
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-			}
-			bounces = append(bounces, b)
-
-		default:
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-
-	// Azure ACS through Event Grid.
-	case service == "azure" && a.bounce.Azure != nil:
-		switch c.Request().Header.Get("aeg-event-type") {
-		// Event Grid webhook registration validation.
-		case "SubscriptionValidation", "SubscriptionValidationEvent":
-			res, err := a.bounce.Azure.ProcessSubscription(rawReq)
-			if err != nil {
-				a.log.Printf("error processing Azure Event Grid subscription validation: %v", err)
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-			}
-			return c.JSONBlob(http.StatusOK, res)
-
-		// Regular event delivery.
-		case "", "Notification":
-			bs, err := a.bounce.Azure.ProcessBounce(c.Request(), rawReq)
-			if err != nil {
-				a.log.Printf("error processing Azure Event Grid notification: %v", err)
-				return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-			}
-			bounces = append(bounces, bs...)
-
-		default:
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-
-	// SendGrid.
-	case service == "sendgrid" && a.bounce.Sendgrid != nil:
-		var (
-			sig = c.Request().Header.Get("X-Twilio-Email-Event-Webhook-Signature")
-			ts  = c.Request().Header.Get("X-Twilio-Email-Event-Webhook-Timestamp")
-		)
-
-		// Sendgrid sends multiple bounces.
-		bs, err := a.bounce.Sendgrid.ProcessBounce(sig, ts, rawReq)
-		if err != nil {
-			a.log.Printf("error processing sendgrid notification: %v", err)
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-		bounces = append(bounces, bs...)
-
-	// Postmark.
-	case service == "postmark" && a.bounce.Postmark != nil:
-		bs, err := a.bounce.Postmark.ProcessBounce(rawReq, c)
-		if err != nil {
-			a.log.Printf("error processing postmark notification: %v", err)
-			if echo.StatusCode(err) != 0 {
-				return err
-			}
-
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-		bounces = append(bounces, bs...)
-
-	// ForwardEmail.
-	case service == "forwardemail" && a.bounce.Forwardemail != nil:
-		var (
-			sig = c.Request().Header.Get("X-Webhook-Signature")
-		)
-
-		bs, err := a.bounce.Forwardemail.ProcessBounce(sig, rawReq)
-		if err != nil {
-			a.log.Printf("error processing forwardemail notification: %v", err)
-			if echo.StatusCode(err) != 0 {
-				return err
-			}
-
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-		bounces = append(bounces, bs...)
-
-	// Lettermint.
-	case service == "lettermint" && a.bounce.Lettermint != nil:
-		sig := c.Request().Header.Get("X-Lettermint-Signature")
-		bs, err := a.bounce.Lettermint.ProcessBounce(sig, rawReq)
-		if err != nil {
-			a.log.Printf("error processing lettermint notification: %v", err)
-			if echo.StatusCode(err) != 0 {
-				return err
-			}
-
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-		bounces = append(bounces, bs...)
-
-	// Resend.
-	case service == "resend" && a.bounce.Resend != nil:
-		h := c.Request().Header
-		bs, err := a.bounce.Resend.ProcessBounce(h.Get("svix-id"), h.Get("svix-timestamp"), h.Get("svix-signature"), rawReq)
-		if err != nil {
-			a.log.Printf("error processing resend notification: %v", err)
-			if _, ok := err.(*echo.HTTPError); ok {
-				return err
-			}
-
-			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
-		}
-		bounces = append(bounces, bs...)
-
-	default:
-		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("bounces.unknownService"))
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidData"))
+	}
+	if resp != nil {
+		return c.JSONBlob(http.StatusOK, resp)
 	}
 
-	// Insert bounces into the DB.
 	for _, b := range bounces {
 		if err := a.bounce.Record(b); err != nil {
 			a.log.Printf("error recording bounce: %v", err)
@@ -398,6 +297,18 @@ func (a *App) BounceWebhook(c *echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, okResp{true})
+}
+
+// readBounceBody reads a bounce request's body, kept whole as the bounce's meta.
+func readBounceBody(c *echo.Context) ([]byte, error) {
+	b, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20))
+	if err != nil {
+		if _, ok := err.(*http.MaxBytesError); ok {
+			return nil, echo.NewHTTPError(http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge))
+		}
+		return nil, echo.NewHTTPError(http.StatusBadRequest, http.StatusText(http.StatusBadRequest))
+	}
+	return b, nil
 }
 
 func (a *App) validateBounceFields(b models.Bounce) (models.Bounce, error) {

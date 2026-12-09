@@ -285,8 +285,8 @@ func initHTTPHandlers(e *echo.Echo, a *App) {
 		g := e.Group("")
 
 		if a.cfg.BounceWebhooksEnabled {
-			// Public bounce endpoints for webservices like SES.
-			g.POST("/webhooks/service/:service", a.BounceWebhook)
+			// Public bounce endpoints for each SMTP server's and messenger's provider.
+			g.POST("/webhooks/channel/:uuid", a.ChannelBounceWebhook)
 		}
 
 		// Landing page.
