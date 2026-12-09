@@ -101,6 +101,10 @@ type Emailer struct {
 	// limits counts what each server sends, shared by all the messengers
 	// a server is in.
 	limits *sendlimit.Registry
+
+	// groups holds, for each kind of message (its index), the servers that may
+	// send it from each pool key: worked out once, as the servers never change.
+	groups [2]map[string]group
 }
 
 // NormalizeAddr normalizes an e-mail address (strip spaces, lowercase).
@@ -191,7 +195,51 @@ func NewWithLimits(name string, limits *sendlimit.Registry, servers ...Server) (
 		}
 	}
 
+	e.makeGroups()
 	return e, nil
+}
+
+// group is servers that may send a message, with their IDs for the limits.
+type group struct {
+	servers []*Server
+	ids     []string
+}
+
+func newGroup(servers []*Server) group {
+	g := group{servers: servers, ids: make([]string, len(servers))}
+	for i, s := range servers {
+		g.ids[i] = s.id
+	}
+	return g
+}
+
+// makeGroups works out the servers that may send each kind of message. A named
+// messenger has one server, chosen for the message, so it sends any kind. In the
+// default messenger: the servers used for the kind (or all, if none is), then of
+// those, the ones a From address is routed to, if any.
+func (e *Emailer) makeGroups() {
+	all := e.pools[""]
+	for _, kind := range []sendlimit.Kind{sendlimit.Campaign, sendlimit.System} {
+		base := all
+		if e.name == MessengerName {
+			base = slices.DeleteFunc(slices.Clone(all), func(s *Server) bool { return !s.usedFor(kind) })
+			if len(base) == 0 {
+				base = all
+			}
+		}
+
+		groups := map[string]group{"": newGroup(base)}
+		for key, srvs := range e.pools {
+			if key == "" {
+				continue
+			}
+			routed := slices.DeleteFunc(slices.Clone(srvs), func(s *Server) bool { return !slices.Contains(base, s) })
+			if len(routed) > 0 {
+				groups[key] = newGroup(routed)
+			}
+		}
+		e.groups[kind] = groups
+	}
 }
 
 // Name returns the messenger's name.
@@ -208,7 +256,8 @@ func (e *Emailer) Push(m models.Message) error {
 		kind = sendlimit.Campaign
 	}
 
-	pool := e.candidates(m.From, kind)
+	g := e.candidates(m.From, kind)
+	pool := g.servers
 	if len(pool) == 0 {
 		if h, ok := m.SendHold.(*sendlimit.Hold); ok {
 			e.limits.Release(h)
@@ -228,9 +277,24 @@ func (e *Emailer) Push(m models.Message) error {
 		lastErr error
 		waited  time.Duration
 	)
+	// A held message counts in the server's limits shorter than a minute only
+	// now that it is sent: wait for them (they free within a minute).
+	for hold != nil {
+		ok, wait := e.limits.Start(hold, kind)
+		if ok {
+			break
+		}
+		if wait == 0 {
+			e.limits.Release(hold)
+			hold = nil
+			break
+		}
+		time.Sleep(wait)
+	}
+
 	for {
 		if hold == nil {
-			h, wait := e.limits.Pick(serverIDs(pool), kind, tried)
+			h, wait := e.limits.Pick(g.ids, kind, tried)
 			if h == nil {
 				if lastErr != nil {
 					return lastErr
@@ -270,11 +334,11 @@ func (e *Emailer) Push(m models.Message) error {
 // room. It returns neither if the message cannot be held (no server may ever send
 // it): Push then reports the error.
 func (e *Emailer) HoldCampaign(from string) (any, time.Duration) {
-	pool := e.candidates(from, sendlimit.Campaign)
-	if len(pool) == 0 {
+	g := e.candidates(from, sendlimit.Campaign)
+	if len(g.servers) == 0 {
 		return nil, 0
 	}
-	h, wait := e.limits.Pick(serverIDs(pool), sendlimit.Campaign, nil)
+	h, wait := e.limits.HoldFor(g.ids, sendlimit.Campaign)
 	if h == nil {
 		return nil, wait
 	}
@@ -289,45 +353,15 @@ func (e *Emailer) ReleaseHold(hold any) {
 }
 
 // candidates returns the servers that may send a message of a kind from an
-// address. A named messenger has one server, chosen for the message, so it sends
-// any kind. In the default messenger: the servers used for the kind (or all, if
-// none is), then of those, the ones the From address is routed to, if any.
-func (e *Emailer) candidates(from string, kind sendlimit.Kind) []*Server {
-	all := e.pools[""]
-	if e.name != MessengerName {
-		return all
-	}
-
-	base := make([]*Server, 0, len(all))
-	for _, s := range all {
-		if s.usedFor(kind) {
-			base = append(base, s)
-		}
-	}
-	if len(base) == 0 {
-		base = all
-	}
-
+// address (makeGroups).
+func (e *Emailer) candidates(from string, kind sendlimit.Kind) group {
+	groups := e.groups[kind]
 	if len(e.pools) > 1 {
-		var routed []*Server
-		for _, s := range e.getPool(from) {
-			if slices.Contains(base, s) {
-				routed = append(routed, s)
-			}
-		}
-		if len(routed) > 0 {
-			return routed
+		if g, ok := groups[e.poolKey(from)]; ok {
+			return g
 		}
 	}
-	return base
-}
-
-func serverIDs(pool []*Server) []string {
-	out := make([]string, len(pool))
-	for i, s := range pool {
-		out[i] = s.id
-	}
-	return out
+	return groups[""]
 }
 
 func findServer(pool []*Server, id string) *Server {
@@ -437,22 +471,23 @@ func (e *Emailer) Close() error {
 	return nil
 }
 
-// getPool returns the pool of servers configured to handle the given From
-// header, matched by full e-mail and then by domain.
-// Returns nil if no mapping matches.
-func (e *Emailer) getPool(from string) []*Server {
+// poolKey returns the key of the pool of servers configured to handle the given
+// From address: the address, or its domain. It returns "" if there is none.
+func (e *Emailer) poolKey(from string) string {
 	addr := utils.ParseEmailAddress(from)
 	if addr == "" {
-		return nil
+		return ""
 	}
 
-	if srvs, ok := e.pools[addr]; ok {
-		return srvs
+	if _, ok := e.pools[addr]; ok {
+		return addr
 	}
 
 	if _, after, ok := strings.Cut(addr, "@"); ok {
-		return e.pools[after]
+		if _, ok := e.pools[after]; ok {
+			return after
+		}
 	}
 
-	return nil
+	return ""
 }

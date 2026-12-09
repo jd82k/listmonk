@@ -264,6 +264,45 @@ func TestHoldIsUsed(t *testing.T) {
 	}
 }
 
+// Messages held while queued are sent within the per-second limit, however many
+// were queued at once (as when the server was slow for a while).
+func TestHeldMessagesKeepShortLimits(t *testing.T) {
+	a := newFakeSMTP(t)
+	as := a.server("a")
+	as.Limits = []sendlimit.Limit{{Count: 1, Duration: "1s"}}
+	e := newEmailer(t, as)
+
+	var holds []any
+	for range 3 {
+		h, wait := e.HoldCampaign("news@example.com")
+		if h == nil {
+			t.Fatalf("not held, wait %v", wait)
+		}
+		holds = append(holds, h)
+	}
+
+	start := time.Now()
+	errs := make(chan error, len(holds))
+	for _, h := range holds {
+		go func() {
+			m := msg("news@example.com", true)
+			m.SendHold = h
+			errs <- e.Push(m)
+		}()
+	}
+	for range holds {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if took := time.Since(start); took < time.Second {
+		t.Fatalf("3 messages at 1 a second took %v", took)
+	}
+	if a.got.Load() != 3 {
+		t.Fatalf("got %d", a.got.Load())
+	}
+}
+
 func TestFromRoutingWithinUseFor(t *testing.T) {
 	tx, camp := newFakeSMTP(t), newFakeSMTP(t)
 	ts, cs := tx.server("tx"), camp.server("camp")
