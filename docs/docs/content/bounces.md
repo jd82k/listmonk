@@ -16,8 +16,11 @@ Bounces must come back to that mailbox. On an SMTP server, set *Return address* 
 
 Some mail servers may also return the bounce to the `Reply-To` address, which can also be added to the header settings.
 
-!!! Warning
-    Do not use a primary inbox as the bounce mailbox. Create a dedicated mailbox specifically for bounces. listmonk downloads e-mails in the configured mailbox and deletes them from the mailbox after processing. With IMAP, a message that cannot be read is left for the next scan.
+listmonk takes only bounces of its own messages from the mailbox, records them and deletes them. A bounce is one of listmonk's when it is a delivery or feedback report (`multipart/report`) whose returned copy of the message carries the `X-Listmonk-Campaign` or `X-Listmonk-Subscriber` header, or a message sent with an empty envelope sender (`Return-Path: <>`, or from `MAILER-DAEMON` or `postmaster`) whose text carries that header. Every other message is left as it is and is not downloaded again: mail for people, bounces of other programs' messages, a person forwarding a listmonk message and its bounces, and listmonk bounces it cannot parse. The mailbox can therefore be one that people or other programs also use. Campaign messages and opt-in confirmations carry these headers; transactional messages do not, so their bounces are left in the mailbox, and so are bounces whose copy of the message lost the headers.
+
+With IMAP, the messages left are not marked read. A server without `UIDPLUS` keeps the bounces flagged deleted until a mail client or the server expunges them, since a plain `EXPUNGE` would also remove the messages people flagged deleted.
+
+With POP, the server must support `UIDL` and `TOP`. listmonk downloads messages with `TOP`, which servers do not count as reading them, but a POP server's own settings may still act on downloaded mail, such as archiving it. For a mailbox people also read, use IMAP.
 
 ### Bounce classification
 listmonk applies a series of heuristics looking for keywords in the bounced mail body to guess if it is a 'soft' bounce or a 'hard' bounce. For instance, 4.x.x and 5.x.x error status codes, common strings such as "mailbox not found" etc. Content/media errors (`5.6.x`, including SMTPUTF8 failures) are treated as 'soft' to avoid blocklisting recipients by default for message compatibility issues. If none of the heuristics match, then the bounce mail is considered to be 'soft' by default.

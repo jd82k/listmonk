@@ -24,6 +24,10 @@ type POP struct {
 	opt    Opt
 	client *pop3.Client
 	lo     *log.Logger
+
+	// The UIDLs of the messages left on the server: not listmonk's bounces.
+	// They are not downloaded again. Only the scanner's goroutine uses them.
+	kept map[string]struct{}
 }
 
 type bounceHeaders struct {
@@ -78,15 +82,27 @@ func NewPOP(opt Opt, lo *log.Logger) *POP {
 	}
 }
 
-// Scan scans the mailbox and pushes the downloaded messages into the given channel.
-// The scanned messages are deleted from the server. A positive limit caps the
-// number of messages scanned.
+// Scan scans the mailbox, oldest messages first, and pushes the bounces found
+// into the given channel. Only listmonk's own bounces are deleted from the
+// server; other messages are left there and are not downloaded again, which
+// needs the server's UIDL command. Messages are downloaded with TOP, which
+// servers do not take as reading them, as some do RETR. A positive limit caps
+// the number of messages downloaded.
 func (p *POP) Scan(limit int, ch chan models.Bounce) error {
 	c, err := p.client.NewConn()
 	if err != nil {
 		return err
 	}
-	defer c.Quit()
+	// The server deletes the messages when the session ends with QUIT. If the
+	// scan fails, RSET first undoes the deletions, as their bounces were not
+	// recorded.
+	quit := false
+	defer func() {
+		if !quit {
+			_ = c.Rset()
+			_ = c.Quit()
+		}
+	}()
 
 	// Authenticate.
 	if p.opt.AuthProtocol != "none" {
@@ -100,45 +116,95 @@ func (p *POP) Scan(limit int, ch chan models.Bounce) error {
 	if err != nil {
 		return err
 	}
+	if p.kept == nil {
+		p.kept = map[string]struct{}{}
+	}
 
 	// No messages.
 	if count == 0 {
+		clear(p.kept)
 		return nil
 	}
 
-	if limit > 0 && count > limit {
-		count = limit
+	list, err := c.Uidl(0)
+	if err != nil {
+		return fmt.Errorf("error listing message UIDs (UIDL), which the bounce mailbox needs: %w", err)
+	}
+	var (
+		todo    []pop3.MessageID
+		present = make(map[string]struct{}, len(list))
+	)
+	for _, m := range list {
+		present[m.UID] = struct{}{}
+		if _, ok := p.kept[m.UID]; !ok {
+			todo = append(todo, m)
+		}
+	}
+	// Forget the kept messages that are gone.
+	for uid := range p.kept {
+		if _, ok := present[uid]; !ok {
+			delete(p.kept, uid)
+		}
+	}
+	if limit > 0 && len(todo) > limit {
+		todo = todo[:limit]
 	}
 
-	// Download messages.
-	for id := 1; id <= count; id++ {
-		// Retrieve the raw bytes of the message.
-		b, err := c.RetrRaw(id)
+	// Download messages. One that could not be downloaded is tried again on
+	// the next scan.
+	type found struct {
+		id      int
+		bounces []models.Bounce
+	}
+	var done []found
+	for _, m := range todo {
+		b, err := c.Cmd("TOP", true, m.ID, topLines)
 		if err != nil {
-			p.lo.Printf("error retrieving bounce message %d: %v", id, err)
+			p.lo.Printf("error retrieving bounce message %d: %v", m.ID, err)
 			continue
 		}
 
-		bounces, err := parseBounce(b.Bytes())
+		bounces, remove, err := take(b.Bytes())
 		if err != nil {
-			p.lo.Printf("error parsing bounce message %d: %v", id, err)
+			p.lo.Printf("error parsing bounce message %d, left in the mailbox: %v", m.ID, err)
+		}
+		if !remove {
+			p.kept[m.UID] = struct{}{}
 			continue
 		}
-		for _, bounce := range bounces {
-			bounce.Source = p.opt.Host
-			ch <- bounce
+		for i := range bounces {
+			bounces[i].Source = p.opt.Host
 		}
+		done = append(done, found{m.ID, bounces})
 	}
 
-	// Delete the downloaded messages.
-	for id := 1; id <= count; id++ {
-		if err := c.Dele(id); err != nil {
-			return err
+	// Delete listmonk's bounces, and record them once the server has: if the
+	// session fails before, they are read again on the next scan, and none is
+	// recorded twice. A message the server refuses to delete is left for the
+	// next scan, with its bounces; if the connection broke, QUIT fails too.
+	var out []models.Bounce
+	for _, f := range done {
+		if err := c.Dele(f.id); err != nil {
+			p.lo.Printf("error deleting bounce message %d, left for the next scan: %v", f.id, err)
+			continue
 		}
+		out = append(out, f.bounces...)
+	}
+	// If the reply to QUIT is lost after the server deleted the messages, their
+	// bounces are lost: never recording one twice comes first.
+	quit = true
+	if err := c.Quit(); err != nil {
+		return err
+	}
+	for _, b := range out {
+		ch <- b
 	}
 
 	return nil
 }
+
+// topLines is the number of body lines asked of TOP: all of a bounce's.
+const topLines = 1000000
 
 // parseBounce uses MIME headers and delivery status fields to extract bounce messages.
 // When standard headers aren't available, regex heuristics are used to try and extract info.
@@ -176,7 +242,7 @@ func parseBounce(raw []byte) ([]models.Bounce, error) {
 			}
 
 			feedback = &hdr
-		case "message/rfc822", "message/global", "text/rfc822-headers":
+		case "message/rfc822", "message/global", "text/rfc822-headers", "message/global-headers":
 			hdr, err := textproto.ReadHeader(bufio.NewReader(part.Body))
 			if err != nil && err != io.EOF {
 				return err

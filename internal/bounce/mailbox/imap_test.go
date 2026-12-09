@@ -150,15 +150,30 @@ var (
 	capsRev1 = imap.CapSet{imap.CapIMAP4rev1: {}}
 )
 
-func TestIMAPScan(t *testing.T) {
-	// IMAP4rev2 includes UIDPLUS (UID EXPUNGE); IMAP4rev1 alone falls back to EXPUNGE.
-	for name, caps := range map[string]imap.CapSet{"uidplus": capsRev2, "expunge": capsRev1} {
-		t.Run(name, func(t *testing.T) {
-			user, port := startIMAP(t, caps, map[string][][]byte{
-				"INBOX": {readTestdata(t, "dsn1.eml"), readTestdata(t, "arf1.eml"), []byte(nonBounce)},
-			})
+func countUnseen(t *testing.T, user *imapmemserver.User, folder string) uint32 {
+	t.Helper()
+	st, err := user.Status(folder, &imap.StatusOptions{NumUnseen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *st.NumUnseen
+}
 
-			bounces, err := scanAll(t, newTestIMAP(port, "", "secret"), 0)
+func TestIMAPScan(t *testing.T) {
+	// IMAP4rev2 includes UIDPLUS (UID EXPUNGE); IMAP4rev1 alone has only
+	// EXPUNGE, which is not used: the bounces stay flagged deleted.
+	for name, tc := range map[string]struct {
+		caps imap.CapSet
+		left uint32
+	}{"uidplus": {capsRev2, 2}, "expunge": {capsRev1, 4}} {
+		t.Run(name, func(t *testing.T) {
+			// arf1 is a complaint about a message that is not listmonk's.
+			user, port := startIMAP(t, tc.caps, map[string][][]byte{
+				"INBOX": {readTestdata(t, "dsn1.eml"), readTestdata(t, "arf2.eml"), readTestdata(t, "arf1.eml"), []byte(nonBounce)},
+			})
+			m := newTestIMAP(port, "", "secret")
+
+			bounces, err := scanAll(t, m, 0)
 			if err != nil {
 				t.Fatalf("Scan() error: %v", err)
 			}
@@ -169,8 +184,8 @@ func TestIMAPScan(t *testing.T) {
 			if bounces[0].Type != models.BounceTypeHard || bounces[0].SubscriberUUID != "a4eec08a-4c6e-4c49-ba0b-54bb2a96d768" {
 				t.Errorf("dsn1 bounce = %+v, want a hard bounce for a4eec08a", bounces[0])
 			}
-			if bounces[1].Type != models.BounceTypeComplaint {
-				t.Errorf("arf1 bounce type = %q, want %q", bounces[1].Type, models.BounceTypeComplaint)
+			if bounces[1].Type != models.BounceTypeComplaint || bounces[1].CampaignUUID != "7d1b3c52-8f0e-4a61-9a35-2f6c1e9b4d20" {
+				t.Errorf("arf2 bounce = %+v, want a complaint for campaign 7d1b3c52", bounces[1])
 			}
 			for _, b := range bounces {
 				if b.Source != "127.0.0.1" {
@@ -178,37 +193,71 @@ func TestIMAPScan(t *testing.T) {
 				}
 			}
 
-			if n := countMessages(t, user, "INBOX"); n != 0 {
-				t.Errorf("%d messages left in INBOX, want 0", n)
+			if n := countMessages(t, user, "INBOX"); n != tc.left {
+				t.Errorf("%d messages left in INBOX, want %d", n, tc.left)
+			}
+			// The messages left were not marked read (the bounces were never unread).
+			if n := countUnseen(t, user, "INBOX"); n != tc.left {
+				t.Errorf("%d unread messages in INBOX, want %d", n, tc.left)
+			}
+
+			// Nothing is recorded twice, and what was left stays.
+			bounces, err = scanAll(t, m, 0)
+			if err != nil {
+				t.Fatalf("second Scan() error: %v", err)
+			}
+			if len(bounces) != 0 {
+				t.Errorf("second scan got %d bounces, want 0: %+v", len(bounces), bounces)
+			}
+			if n := countMessages(t, user, "INBOX"); n != tc.left {
+				t.Errorf("%d messages left in INBOX after the second scan, want %d", n, tc.left)
 			}
 		})
 	}
 }
 
+func TestIMAPScanKeepsDeletedByPeople(t *testing.T) {
+	// Without UIDPLUS, an EXPUNGE would also remove this message, flagged
+	// deleted in someone's mail client.
+	user, port := startIMAP(t, capsRev1, map[string][][]byte{"INBOX": nil})
+	if _, err := user.Append("INBOX", bytes.NewReader([]byte(nonBounce)), &imap.AppendOptions{Flags: []imap.Flag{imap.FlagDeleted}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := user.Append("INBOX", bytes.NewReader(readTestdata(t, "dsn1.eml")), &imap.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	bounces, err := scanAll(t, newTestIMAP(port, "", "secret"), 0)
+	if err != nil {
+		t.Fatalf("Scan() error: %v", err)
+	}
+	if len(bounces) != 1 {
+		t.Fatalf("got %d bounces, want 1", len(bounces))
+	}
+	if n := countMessages(t, user, "INBOX"); n != 2 {
+		t.Errorf("%d messages left in INBOX, want 2 (none expunged)", n)
+	}
+}
+
 func TestIMAPScanLimit(t *testing.T) {
 	user, port := startIMAP(t, capsRev2, map[string][][]byte{
-		"INBOX": {readTestdata(t, "dsn1.eml"), readTestdata(t, "arf1.eml"), []byte(nonBounce)},
+		"INBOX": {[]byte(nonBounce), readTestdata(t, "dsn1.eml"), readTestdata(t, "arf2.eml")},
 	})
 	m := newTestIMAP(port, "", "secret")
 
-	bounces, err := scanAll(t, m, 1)
-	if err != nil {
-		t.Fatalf("Scan() error: %v", err)
-	}
-	if len(bounces) != 1 || bounces[0].SubscriberUUID != "a4eec08a-4c6e-4c49-ba0b-54bb2a96d768" {
-		t.Fatalf("got bounces %+v, want only the dsn1 bounce", bounces)
-	}
-	if n := countMessages(t, user, "INBOX"); n != 2 {
-		t.Fatalf("%d messages left in INBOX, want 2", n)
-	}
-
-	// The next scan picks up the next oldest, the complaint.
-	bounces, err = scanAll(t, m, 1)
-	if err != nil {
-		t.Fatalf("Scan() error: %v", err)
-	}
-	if len(bounces) != 1 || bounces[0].Type != models.BounceTypeComplaint {
-		t.Fatalf("got bounces %+v, want only the arf1 complaint", bounces)
+	// The oldest is not listmonk's: it is left, and not read again.
+	for i, want := range []string{"", models.BounceTypeHard, models.BounceTypeComplaint} {
+		bounces, err := scanAll(t, m, 1)
+		if err != nil {
+			t.Fatalf("scan %d: Scan() error: %v", i+1, err)
+		}
+		if want == "" {
+			if len(bounces) != 0 {
+				t.Fatalf("scan %d: got bounces %+v, want none", i+1, bounces)
+			}
+		} else if len(bounces) != 1 || bounces[0].Type != want {
+			t.Fatalf("scan %d: got bounces %+v, want one %s bounce", i+1, bounces, want)
+		}
 	}
 	if n := countMessages(t, user, "INBOX"); n != 1 {
 		t.Fatalf("%d messages left in INBOX, want 1", n)
