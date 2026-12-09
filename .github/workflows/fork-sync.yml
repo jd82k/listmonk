@@ -1,0 +1,158 @@
+# This fork's only workflow (PATCHED.md says what the fork is). Every day:
+# 1. rebuild the "patched" branch from upstream's default branch (master) and the fixes listed in
+#    .github/fork/fixes, and bring the default branch up to upstream's (.github/fork/sync.sh);
+# 2. if that changed anything, build the Docker images in .github/fork/images.json for amd64 and
+#    arm64, each on a machine of its own kind;
+# 3. publish each as one image for both, tagged latest and <version>-patched, on ghcr.io.
+# Needs the secret FORK_SYNC_TOKEN: a token for this repository with Contents and Workflows
+# read and write, since upstream's commits change workflow files, which the workflow's own token
+# may not push.
+name: Fork sync
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # every day, at night in North America
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build and publish the images even if nothing changed
+        type: boolean
+        default: false
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Rebuild the patched branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      version: ${{ steps.sync.outputs.version }}
+      sha: ${{ steps.sync.outputs.sha }}
+      images: ${{ steps.sync.outputs.images }}
+    steps:
+      # Upstream's workflows come with its commits; in a fork they would only fail (they deploy
+      # upstream's servers or need its secrets). A new one may run once before this turns it off.
+      - name: Turn off upstream's workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --paginate \
+            --jq '.workflows[] | select(.state == "active" and .path != ".github/workflows/fork-sync.yml") | .id' |
+            while read -r id; do
+              gh api --silent -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+            done
+      - uses: actions/checkout@v7
+        with:
+          ref: patched
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN }}
+      - id: sync
+        name: Rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # From a copy: the script checks out other commits, which do not have it.
+        run: |
+          cp .github/fork/sync.sh "$RUNNER_TEMP/sync.sh"
+          UPSTREAM="$(gh api "repos/$GITHUB_REPOSITORY" --jq .parent.full_name)" bash "$RUNNER_TEMP/sync.sh"
+
+  build:
+    name: Build ${{ matrix.image.name }} (${{ matrix.platform.arch }})
+    needs: sync
+    if: needs.sync.outputs.changed == 'true' || inputs.build
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.sync.outputs.images) }}
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image.name }}" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Pushed by digest only: the tags move once both kinds are built (publish below).
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.image.dockerfile }}
+          platforms: linux/${{ matrix.platform.arch }}
+          build-args: APP_VERSION=${{ needs.sync.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.sync.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.sync.outputs.version }}-patched
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
+      - env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish ${{ matrix.image.name }}
+    needs: [sync, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    strategy:
+      matrix:
+        image: ${{ fromJSON(needs.sync.outputs.images) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-${{ matrix.image.name }}-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - working-directory: ${{ runner.temp }}/digests
+        env:
+          VERSION: ${{ needs.sync.outputs.version }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image.name }}"
+          digests=(*)
+          if [ "${#digests[@]}" -ne 2 ]; then
+            echo "::error::Expected an amd64 and an arm64 build of $image"
+            exit 1
+          fi
+          docker buildx imagetools create \
+            --tag "$image:latest" \
+            --tag "$image:$VERSION-patched" \
+            "${digests[@]/#/$image@sha256:}"
+          docker buildx imagetools inspect "$image:$VERSION-patched"

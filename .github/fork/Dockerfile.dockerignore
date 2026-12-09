@@ -1,0 +1,6 @@
+# This Dockerfile's own (BuildKit reads <Dockerfile>.dockerignore before .dockerignore): upstream's
+# leaves out every .gitignore, which the admin frontend's lint reads, so make dist fails.
+**/node_modules
+**/.git
+frontend/dist
+listmonk
