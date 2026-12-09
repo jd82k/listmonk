@@ -900,6 +900,9 @@ main {
     flex-wrap: nowrap;
     max-width: 100%;
     overflow-x: auto;
+    /* Scrolling sideways only: overflow-x alone makes it scroll up and down too, and a title a
+       pixel taller than its line (fonts vary between systems) then gets a vertical scrollbar. */
+    overflow-y: hidden;
 
     > * {
         flex-shrink: 0;
