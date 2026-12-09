@@ -28,6 +28,7 @@ type Queries struct {
 	DeleteBlocklistedSubscribers    *sqlx.Stmt `query:"delete-blocklisted-subscribers"`
 	DeleteOrphanSubscribers         *sqlx.Stmt `query:"delete-orphan-subscribers"`
 	UnsubscribeByCampaign           *sqlx.Stmt `query:"unsubscribe-by-campaign"`
+	UnsubscribeByEmails             *sqlx.Stmt `query:"unsubscribe-by-emails"`
 	ExportSubscriberData            *sqlx.Stmt `query:"export-subscriber-data"`
 	GetSubscriberCharts             *sqlx.Stmt `query:"get-subscriber-charts"`
 	GetSubscriberActivity           *sqlx.Stmt `query:"get-subscriber-activity"`

@@ -21,7 +21,8 @@ type mailjetEvent struct {
 	HardBounce bool   `json:"hard_bounce"`
 }
 
-// Mailjet handles bounce and complaint webhook notifications from Mailjet.
+// Mailjet handles bounce, complaint and unsubscribe webhook notifications from
+// Mailjet.
 // Mailjet does not sign them: it sends the basic auth credentials written in
 // the webhook URL (https://user:password@host/...).
 type Mailjet struct {
@@ -38,26 +39,42 @@ func NewMailjet(username, password string) *Mailjet {
 }
 
 // ProcessBounce checks a Mailjet notification's credentials and returns its
-// bounces. The body is one event, or an array of them when Mailjet groups events.
-func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, error) {
+// bounces, and the e-mails of those who unsubscribed. The body is one event, or
+// an array of them when Mailjet groups events.
+//
+// Mailjet puts its own List-Unsubscribe header in every message, in place of
+// listmonk's, and cannot be told not to: a recipient who unsubscribes with their
+// mail program's button unsubscribes at Mailjet, which sends an unsub event.
+func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, []string, error) {
 	if err := m.authHandler(c); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var raws []json.RawMessage
 	if b := bytes.TrimSpace(body); len(b) > 0 && b[0] == '[' {
 		if err := json.Unmarshal(b, &raws); err != nil {
-			return nil, fmt.Errorf("error unmarshalling Mailjet notification: %v", err)
+			return nil, nil, fmt.Errorf("error unmarshalling Mailjet notification: %v", err)
 		}
 	} else {
 		raws = []json.RawMessage{b}
 	}
 
-	var out []models.Bounce
+	var (
+		out    []models.Bounce
+		unsubs []string
+	)
 	for _, raw := range raws {
 		var e mailjetEvent
 		if err := json.Unmarshal(raw, &e); err != nil {
-			return nil, fmt.Errorf("error unmarshalling Mailjet notification: %v", err)
+			return nil, nil, fmt.Errorf("error unmarshalling Mailjet notification: %v", err)
+		}
+
+		// Nothing to record without an e-mail, and a retry would not change
+		// that: Mailjet's "Send test" in its event settings sends such events.
+		// Refusing it would have Mailjet retry every 30 seconds for a day.
+		email := strings.ToLower(strings.TrimSpace(e.Email))
+		if email == "" {
+			continue
 		}
 
 		var typ string
@@ -69,19 +86,14 @@ func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, 
 			}
 		case "spam":
 			typ = models.BounceTypeComplaint
+		case "unsub":
+			unsubs = append(unsubs, email)
+			continue
 		default:
-			// Ignore other events (sent, open, click, unsub, blocked). A
+			// Ignore other events (sent, open, click, blocked). A
 			// blocked message is one that Mailjet did not send, often to an
 			// address that bounced before: that bounce was recorded then, and
 			// it may have been only temporary (a full mailbox).
-			continue
-		}
-
-		email := strings.ToLower(strings.TrimSpace(e.Email))
-		if email == "" {
-			// Nothing to record, and a retry would not change that: Mailjet's
-			// "Send test" in its event settings sends such events. Refusing it
-			// would have Mailjet retry every 30 seconds for a day.
 			continue
 		}
 
@@ -99,5 +111,5 @@ func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, 
 		})
 	}
 
-	return out, nil
+	return out, unsubs, nil
 }

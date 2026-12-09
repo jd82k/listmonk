@@ -254,6 +254,17 @@ WITH listIDs AS (
 UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
     WHERE (subscriber_id, list_id) = ANY(SELECT a, b FROM UNNEST($1::INT[]) a, UNNEST((SELECT id FROM listIDs)) b);
 
+-- name: unsubscribe-by-emails
+-- Unsubscribes the subscribers with the given e-mails from all their lists, and
+-- returns how many of them were still subscribed to one.
+WITH u AS (
+    UPDATE subscriber_lists SET status='unsubscribed', updated_at=NOW()
+    WHERE status <> 'unsubscribed'
+        AND subscriber_id IN (SELECT id FROM subscribers WHERE email = ANY($1::TEXT[]))
+    RETURNING subscriber_id
+)
+SELECT COUNT(DISTINCT subscriber_id) FROM u;
+
 -- name: unsubscribe-by-campaign
 -- Unsubscribes a subscriber given a campaign UUID (from all the lists in the campaign) and the subscriber UUID.
 -- If $3 is TRUE, then all subscriptions of the subscriber is blocklisted

@@ -549,6 +549,19 @@ func (c *Core) UnsubscribeByCampaign(subUUID, campUUID string, blocklist, unsubA
 	return nil
 }
 
+// UnsubscribeByEmails unsubscribes the subscribers with the given e-mails from
+// all their lists, and returns how many of them were still subscribed to one.
+func (c *Core) UnsubscribeByEmails(emails []string) (int, error) {
+	var n int
+	if err := c.q.UnsubscribeByEmails.Get(&n, pq.StringArray(emails)); err != nil {
+		c.log.Printf("error unsubscribing: %v", err)
+		return 0, echo.NewHTTPError(http.StatusInternalServerError,
+			c.i18n.Ts("globals.messages.errorUpdating", "name", "{globals.terms.subscribers}", "error", pqErrMsg(err)))
+	}
+
+	return n, nil
+}
+
 // ConfirmOptionSubscription confirms a subscriber's optin subscription.
 func (c *Core) ConfirmOptionSubscription(subUUID string, listUUIDs []string, meta models.JSON) error {
 	if meta == nil {
