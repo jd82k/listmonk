@@ -52,6 +52,12 @@ func TestMailtrap(t *testing.T) {
 	}
 
 	// Refused: no signature, a changed body, someone else's secret, and a body that is not JSON.
+	// An event with no email: nothing to record, and no error.
+	noEmail := `{"events":[{"event":"bounce","email":""}]}`
+	if bs, err := m.ProcessBounce(mailtrapSign(mailtrapTestSecret, noEmail), []byte(noEmail)); err != nil || len(bs) != 0 {
+		t.Fatalf("no email: %v %+v", err, bs)
+	}
+
 	if _, err := m.ProcessBounce("", []byte(body)); err == nil {
 		t.Fatal("accepted no signature")
 	}

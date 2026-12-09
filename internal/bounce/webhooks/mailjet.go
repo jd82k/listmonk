@@ -79,7 +79,10 @@ func (m *Mailjet) ProcessBounce(body []byte, c *echo.Context) ([]models.Bounce, 
 
 		email := strings.ToLower(strings.TrimSpace(e.Email))
 		if email == "" {
-			return nil, fmt.Errorf("no email in Mailjet notification")
+			// Nothing to record, and a retry would not change that: Mailjet's
+			// "Send test" in its event settings sends such events. Refusing it
+			// would have Mailjet retry every 30 seconds for a day.
+			continue
 		}
 
 		t := time.Now()
