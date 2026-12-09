@@ -280,10 +280,11 @@ func (e *Emailer) Push(m models.Message) error {
 	)
 	// A held message counts in the server's limits shorter than a minute only
 	// now that it is sent: wait for them (they free within a minute). It gives
-	// way to waiting system messages for up to maxPushWait. Meanwhile, another
-	// server that may send it now takes it, as Pick would.
+	// way to waiting system messages while it has waited less than maxPushWait.
+	// Meanwhile, another server that may send it now takes it, as Pick would.
 	for hold != nil {
-		ok, wait := e.limits.Start(hold, kind, waited < maxPushWait)
+		giveWay := waited < maxPushWait
+		ok, wait := e.limits.Start(hold, kind, giveWay)
 		if ok {
 			break
 		}
@@ -293,7 +294,7 @@ func (e *Emailer) Push(m models.Message) error {
 			break
 		}
 		if len(g.ids) > 1 {
-			if other, _ := e.limits.Pick(g.ids, kind, map[string]bool{hold.Server(): true}); other != nil {
+			if other, _ := e.pick(g.ids, kind, map[string]bool{hold.Server(): true}, giveWay); other != nil {
 				e.limits.Release(hold)
 				hold = other
 				break
@@ -307,7 +308,9 @@ func (e *Emailer) Push(m models.Message) error {
 
 	for {
 		if hold == nil {
-			h, wait := e.limits.Pick(g.ids, kind, tried)
+			// A campaign message gives way to waiting system messages, but not on its
+			// last try, nor when another server failed to send it.
+			h, wait := e.pick(g.ids, kind, tried, lastErr == nil && waited+time.Second < maxPushWait)
 			if h == nil {
 				if lastErr != nil {
 					return lastErr
@@ -316,7 +319,11 @@ func (e *Emailer) Push(m models.Message) error {
 					if kind == sendlimit.System && !waiting {
 						waiting = true
 						e.limits.WaitingSystem(g.ids, 1)
-						defer e.limits.WaitingSystem(g.ids, -1)
+						defer func() {
+							if waiting {
+								e.limits.WaitingSystem(g.ids, -1)
+							}
+						}()
 					}
 					time.Sleep(wait)
 					waited += wait
@@ -325,6 +332,10 @@ func (e *Emailer) Push(m models.Message) error {
 				return sendlimit.ErrLimited
 			}
 			hold = h
+			if waiting {
+				waiting = false
+				e.limits.WaitingSystem(g.ids, -1)
+			}
 		}
 
 		srv := findServer(pool, hold.Server())
@@ -344,6 +355,14 @@ func (e *Emailer) Push(m models.Message) error {
 		lastErr = err
 		hold = nil
 	}
+}
+
+// pick is Registry.Pick, or PickGivingWay with giveWay.
+func (e *Emailer) pick(ids []string, kind sendlimit.Kind, skip map[string]bool, giveWay bool) (*sendlimit.Hold, time.Duration) {
+	if giveWay {
+		return e.limits.PickGivingWay(ids, kind, skip)
+	}
+	return e.limits.Pick(ids, kind, skip)
 }
 
 // HoldCampaign takes a sending slot for a campaign message from a From address

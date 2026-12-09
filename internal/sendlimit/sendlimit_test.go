@@ -450,6 +450,11 @@ func TestHeldGiveWayToWaitingSystem(t *testing.T) {
 	hc, _ := r.HoldFor(ids("c"), Campaign)
 
 	r.WaitingSystem(ids("a", "c"), 1)
+	if h, _ := r.PickGivingWay(ids("b"), Campaign, nil); h == nil {
+		t.Fatal("gave way on a server the system message does not use")
+	} else {
+		r.Release(h)
+	}
 	if ok, wait := r.Start(ha, Campaign, true); ok || wait != time.Second {
 		t.Fatalf("started while a system message waits: %v, %v", ok, wait)
 	}
@@ -459,7 +464,7 @@ func TestHeldGiveWayToWaitingSystem(t *testing.T) {
 	if ok, _ := r.Start(hc, Campaign, true); !ok {
 		t.Fatal("held back on a server without limits shorter than a minute")
 	}
-	if h, _ := r.Pick(ids("a"), Campaign, nil); h != nil {
+	if h, _ := r.PickGivingWay(ids("a"), Campaign, nil); h != nil {
 		t.Fatal("a campaign message took the slot a system message waits for")
 	}
 	if s, _ := r.Pick(ids("a"), System, nil); s == nil {
@@ -518,4 +523,22 @@ func (s *slowStore) AddUsage(id string, t time.Time, n int) error {
 	s.started <- struct{}{}
 	<-s.release
 	return s.countingStore.AddUsage(id, t, n)
+}
+
+func TestStopWaitsForRun(t *testing.T) {
+	r := New(&countingStore{}, nil)
+	started := make(chan struct{})
+	ended := make(chan struct{})
+	go func() { close(started); r.Run(); close(ended) }()
+	<-started
+	for !r.running.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	r.Stop()
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("Run still running after Stop")
+	}
+	r.Stop() // twice is fine
 }

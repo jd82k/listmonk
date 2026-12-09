@@ -310,7 +310,7 @@ func TestHeldMovesToAFreeServer(t *testing.T) {
 	as, bs := a.server("a"), b.server("b")
 	as.Limits = []sendlimit.Limit{{Count: 1, Duration: "1s"}}
 	as.Priority, bs.Priority = 1, 2
-	bs.MaxConns = 3 // two at once: a pool of one makes the second wait
+	bs.MaxConns = 3 // b may get two at once: a pool of one makes the second wait
 	e := newEmailer(t, as, bs)
 
 	var holds []any
