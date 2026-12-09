@@ -366,15 +366,15 @@ func TestHeldCountsInLongLimitsOnly(t *testing.T) {
 	}
 
 	// Sent one a second, when the 1s limit has room.
-	if ok, _ := r.Start(holds[0], Campaign); !ok {
+	if ok, _ := r.Start(holds[0], Campaign, true); !ok {
 		t.Fatal("first not started")
 	}
-	if ok, wait := r.Start(holds[1], Campaign); ok || wait != time.Second {
+	if ok, wait := r.Start(holds[1], Campaign, true); ok || wait != time.Second {
 		t.Fatalf("second started in the same second: %v, wait %v", ok, wait)
 	}
 	r.Sent(holds[0])
 	c.add(time.Second)
-	if ok, _ := r.Start(holds[1], Campaign); !ok {
+	if ok, _ := r.Start(holds[1], Campaign, true); !ok {
 		t.Fatal("second not started a second later")
 	}
 	r.Sent(holds[1])
@@ -395,7 +395,7 @@ func TestStartOnAGoneServer(t *testing.T) {
 	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(3, "24h")}}})
 	h, _ := r.HoldFor(ids("a"), Campaign)
 	r2 := newReg(t, nil, c, map[string]Config{"b": {}})
-	if ok, wait := r2.Start(h, Campaign); ok || wait != 0 {
+	if ok, wait := r2.Start(h, Campaign, true); ok || wait != 0 {
 		t.Fatalf("started on a server that is gone: %v, %v", ok, wait)
 	}
 }
@@ -440,20 +440,82 @@ func (c *countingStore) PruneUsage(time.Time) error { return nil }
 
 func TestHeldGiveWayToWaitingSystem(t *testing.T) {
 	c := newClock()
-	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(1, "1s")}}})
-	h, _ := r.HoldFor(ids("a"), Campaign)
+	r := newReg(t, nil, c, map[string]Config{
+		"a": {Limits: []Limit{lim(1, "1s")}},
+		"b": {Limits: []Limit{lim(1, "1s")}},
+		"c": {Limits: []Limit{lim(100, "24h")}},
+	})
+	ha, _ := r.HoldFor(ids("a"), Campaign)
+	hb, _ := r.HoldFor(ids("b"), Campaign)
+	hc, _ := r.HoldFor(ids("c"), Campaign)
 
-	r.WaitingSystem(1)
-	if ok, wait := r.Start(h, Campaign); ok || wait != time.Second {
+	r.WaitingSystem(ids("a", "c"), 1)
+	if ok, wait := r.Start(ha, Campaign, true); ok || wait != time.Second {
 		t.Fatalf("started while a system message waits: %v, %v", ok, wait)
+	}
+	if ok, _ := r.Start(hb, Campaign, true); !ok {
+		t.Fatal("held back on a server the system message does not use")
+	}
+	if ok, _ := r.Start(hc, Campaign, true); !ok {
+		t.Fatal("held back on a server without limits shorter than a minute")
+	}
+	if h, _ := r.Pick(ids("a"), Campaign, nil); h != nil {
+		t.Fatal("a campaign message took the slot a system message waits for")
 	}
 	if s, _ := r.Pick(ids("a"), System, nil); s == nil {
 		t.Fatal("the system message got no slot")
 	}
-	r.WaitingSystem(-1)
+	r.WaitingSystem(ids("a", "c"), -1)
 
 	c.add(time.Second)
-	if ok, _ := r.Start(h, Campaign); !ok {
+	if ok, _ := r.Start(ha, Campaign, true); !ok {
 		t.Fatal("not started once the system message was sent")
 	}
+}
+
+func TestHeldStopGivingWay(t *testing.T) {
+	c := newClock()
+	r := newReg(t, nil, c, map[string]Config{"a": {Limits: []Limit{lim(1, "1s")}}})
+	h, _ := r.HoldFor(ids("a"), Campaign)
+	r.WaitingSystem(ids("a"), 1)
+	if ok, _ := r.Start(h, Campaign, false); !ok {
+		t.Fatal("waited although told not to give way")
+	}
+}
+
+// A Flush called while another one writes returns once those counts are written.
+func TestFlushWaitsForFlush(t *testing.T) {
+	st := &slowStore{started: make(chan struct{}, 1), release: make(chan struct{})}
+	r := New(st, nil)
+	if err := r.Register("a", Config{}); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := r.Pick(ids("a"), Campaign, nil)
+	r.Sent(h)
+	go r.Flush()
+	<-st.started
+	done := make(chan struct{})
+	go func() { r.Stop(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("Stop returned while the counts were still being written")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(st.release)
+	<-done
+	if st.total.Load() != 1 {
+		t.Fatalf("stored %d, want 1", st.total.Load())
+	}
+}
+
+type slowStore struct {
+	countingStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *slowStore) AddUsage(id string, t time.Time, n int) error {
+	s.started <- struct{}{}
+	<-s.release
+	return s.countingStore.AddUsage(id, t, n)
 }
