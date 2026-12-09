@@ -11,6 +11,26 @@ import (
 func V7_0_0(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf, lo *log.Logger) error {
 	lo.Println("IMPORTANT: this upgrade might take a while if you have a large database. Please be patient ...")
 
+	// E-mails are stored lowercased now, and looked up lowercased (test
+	// messages, bounces, subscribing again, password resets), but older
+	// versions kept them as entered: an address with a capital letter was not
+	// found. Lowercase them.
+	// The unique index on LOWER(email) leaves no two the same; the check keeps
+	// it safe where that index is missing.
+	if _, err := db.Exec(`
+        UPDATE subscribers s SET email = LOWER(s.email)
+        WHERE s.email <> LOWER(s.email)
+            AND NOT EXISTS (SELECT 1 FROM subscribers o WHERE o.email = LOWER(s.email));
+
+        -- Users' e-mails too (password resets, OIDC log-ins). Their table has no
+        -- index on LOWER(email): leave any that would clash with another user.
+        UPDATE users u SET email = LOWER(u.email)
+        WHERE u.email <> LOWER(u.email)
+            AND NOT EXISTS (SELECT 1 FROM users o WHERE o.id <> u.id AND LOWER(o.email) = LOWER(u.email));
+	`); err != nil {
+		return err
+	}
+
 	// Preserve users when their list role is deleted.
 	if _, err := db.Exec(`
         ALTER TABLE users
