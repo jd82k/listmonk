@@ -205,7 +205,7 @@ func TestSettingsValidation(t *testing.T) {
 		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "resend", Key: "whsec_short"}
 	}, "smtp[0].bounces.webhook.key")
 	f(func(s *models.Settings) {
-		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "resend", Key: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"}
+		s.SMTP[0].Bounces.Webhook = models.ChannelWebhook{Provider: "resend", Key: "dGVzdC1yZXNlbmQtc2lnbmluZy1zZWNyZXQ="}
 	}, "")
 	f(func(s *models.Settings) {
 		s.SMTP[0].Bounces.Enabled = true
