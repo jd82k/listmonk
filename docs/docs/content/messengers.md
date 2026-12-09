@@ -4,6 +4,8 @@ listmonk supports multiple custom messaging backends in addition to the default 
 
 A *Messenger* is a web service that accepts a campaign message pushed to it as a JSON request, which the service can in turn broadcast as SMS, FCM etc. Messengers are registered in the *Settings -> Messengers* UI, and can be selected on individual campaigns.
 
+Messengers are channels like SMTP servers: they can be in [sending groups](sending.md), and have their own priority, sending limits and reserve, and [bounce settings](bounces.md). A campaign or transactional message chooses a messenger, or a group, by its name.
+
 Messengers support optional BasicAuth authentication. `Plain text` format for campaign content is ideal for messengers such as SMS and FCM.
 
 When a campaign starts, listmonk POSTs messages in the following format to the selected messenger's endpoint. The endpoint should return a `200 OK` response in case of a successful request.

@@ -50,6 +50,7 @@ nav:
     - "Querying and segmenting subscribers": querying-and-segmentation.md
     - "Bounce processing": bounces.md
     - "Messengers": "messengers.md"
+    - "Sending groups": "sending.md"
     - "Archives": "archives.md"
     - "Internationalization": "i18n.md"
     - "Integrating with external systems": external-integration.md

@@ -45,7 +45,7 @@ When configuring auth proxies and web application firewalls, use this table.
 | `GET`       | `/link/*`                    | Tracked link redirection                      |
 | `GET`       | `/campaign/*`                | Pixel tracking image                          |
 | `GET`       | `/public/*`                  | Static files for HTML subscription pages      |
-| `POST`      | `/webhooks/service/*`        | Bounce webhook endpoints for SES, Azure ACS, Sendgrid, and other supported providers |
+| `POST`      | `/webhooks/channel/*`        | Bounce webhook endpoints of each SMTP server and messenger, for SES, Azure ACS, SendGrid and other supported providers |
 | `GET`       | `/uploads/*`                 | The file upload path configured in media settings |
 | `GET`       | `/api/public/captcha/altcha` | (if using altcha captcha) The api endpoint for altcha |
 
@@ -188,17 +188,8 @@ with any Timezone listed [here](https://en.wikipedia.org/wiki/List_of_tz_databas
 ### Retries
 The `Settings -> SMTP -> Retries` denotes the number of times a message that fails at the moment of sending is retried silently using different connections from the SMTP pool. The messages that fail even after retries are the ones that are logged as errors and ignored.
 
-### Sending limits, priority and use
-Each SMTP server in `Settings -> SMTP -> Sending` can have:
-
-- **Use for**: which messages it sends from the default `email` messenger. *Campaigns* (including their test messages), *System emails* (opt-in confirmations, login codes, notifications and transactional messages sent without a messenger), or both. When no server is used for a kind of message, all of them send it. A server chosen by its name (`email-...`) sends anything.
-- **Priority**: lower numbers are used first; servers with the same number take turns. A server that fails to send a message is used last for a minute and the message is tried on the next server. The message counts as an error only when every server fails.
-- **Sending limits**: up to ten limits like `10 per 1s`, `100 per 24h` or `3000 per 30d`. Each counts the messages in the last period of that length. A server at any of its limits is skipped. When every server for a campaign is at its limits, the campaign waits, shows when it expects to go on, and continues by itself. A system email that finds every server at its limits fails. A campaign message takes its place in the limits of a minute or longer when it is queued, and in the shorter ones when it is sent. If its server is at a shorter limit then and another server can send it, the other server sends it. For up to five seconds, a campaign message gives way to system emails waiting for room in the same server's limits shorter than a minute. Counts are written to the database every second and survive restarts; limits shorter than a minute count in memory only. A limit of `N per 1s` counts each clock second, so up to 2N messages may go out within one second across two of them: keep the campaign message rate below it.
-- **Reserve for system emails**: on a server used for both, how many messages of each limit of a minute or longer campaigns leave for system emails.
-
-Limits count per server entry, not per provider account: two entries with the same account each get the whole limit, and an entry deleted and added again starts from zero. A message counts once, whatever its number of recipients. Test messages sent from the SMTP settings page are not counted.
-
-While a campaign waits for limits, other running campaigns wait too, as with the global sliding window, and saved settings apply only once listmonk is restarted. Any error from a server, including one for a single message (such as a rejected address), moves the message to the next server. A message whose send fails after the server accepted it may be sent again through another server.
+### Sending limits, priority and groups
+Each SMTP server has a priority, sending limits and a reserve in `Settings -> SMTP -> Sending`, and its bounce webhook and mailbox in `Settings -> SMTP -> Bounces`. Servers and messengers send through sending groups. See [Sending groups](sending.md) and [Bounce processing](bounces.md).
 
 ## SMTP ports
 Some server hosts block outgoing SMTP ports (25, 465). You may have to contact your host to unblock them before being able to send e-mails. Eg: [Hetzner](https://docs.hetzner.com/cloud/servers/faq/#why-can-i-not-send-any-mails-from-my-server).
