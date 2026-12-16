@@ -1,0 +1,14 @@
+# The fixes in "patched", applied in this order: one line each, the branch, a link to its pull
+# request or issue upstream, and what it fixes, separated by tabs. Take a line out once upstream
+# has the fix (PATCHED.md lists it under "Fixes now upstream").
+# listmonk takes no pull requests for now (CONTRIBUTING.md): a branch links to itself until it does.
+feat/cap-captcha	https://github.com/jd82k/listmonk/tree/feat/cap-captcha	No captcha that runs on one's own server with a check of the browser, only ALTCHA's puzzle or hCaptcha's service
+feat/resend-bounces	https://github.com/knadh/listmonk/issues/2827	No bounce webhook for Resend, which keeps the Return-Path, so its bounces and complaints never reach listmonk
+feat/list-webhooks	https://github.com/jd82k/listmonk/tree/feat/list-webhooks	No notification when lists are created, updated or deleted, so a service keeping a copy of the lists has to keep polling them
+feat/smtp-limits	https://github.com/jd82k/listmonk/tree/feat/smtp-limits	No sending limits, priority or choice of campaigns or system emails for each SMTP server, only one sliding window for all of them
+feat/channels	https://github.com/jd82k/listmonk/tree/feat/channels	One default e-mail messenger, no limits or bounce settings for each messenger, and one set of bounce webhooks and mailboxes for all SMTP servers, so bounces cannot be told apart by account
+fix/page-heading-scroll	https://github.com/jd82k/listmonk/tree/fix/page-heading-scroll	A vertical scrollbar beside the page title in the admin when the title is a pixel taller than its line
+fix/event-stream-keepalive	https://github.com/jd82k/listmonk/tree/fix/event-stream-keepalive	The admin's live error messages stop after a minute behind a proxy such as Nginx, which ends the silent event stream with 504
+feat/mailjet-mailtrap-bounces	https://github.com/jd82k/listmonk/tree/feat/mailjet-mailtrap-bounces	No Mailjet or Mailtrap bounce webhooks: a channel takes their bounce, complaint and unsubscribe notifications (Mailjet with basic auth, Mailtrap signed); an unsubscribe with their own List-Unsubscribe header, which replaces listmonk's, leaves the campaign's lists
+fix/email-case	https://github.com/jd82k/listmonk/tree/fix/email-case	Subscribers and users whose e-mail was stored with a capital letter are not found by test messages, bounces, subscribing again or password resets
+fix/taginput-label	https://github.com/jd82k/listmonk/tree/fix/taginput-label	Clicking the label or hint of a tag field (test e-mails, tags, from addresses, notification e-mails) removes its first tag
